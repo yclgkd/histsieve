@@ -32,9 +32,7 @@ export function matchesAnyNeedle(
   // Chrome stores URLs with non-ASCII chars percent-encoded. Including the
   // decoded form lets keywords typed in the user's native script still match.
   const decoded = safeDecodeUrl(url);
-  const haystack = (
-    decoded === url ? `${url}\n${title ?? ""}` : `${url}\n${decoded}\n${title ?? ""}`
-  ).toLowerCase();
+  const haystack = `${url}\n${decoded}\n${title ?? ""}`.toLowerCase();
   for (const needle of needles) {
     if (haystack.includes(needle)) return true;
   }
