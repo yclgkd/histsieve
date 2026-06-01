@@ -6,6 +6,7 @@ const ALARM_NAME = "histsieve-cleanup";
 
 type BackgroundListeners = {
   visited?: (item: chrome.history.HistoryItem) => void;
+  tabUpdated?: (tabId: number, changeInfo: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => void;
   installed?: (details: chrome.runtime.InstalledDetails) => Promise<void>;
   startup?: () => Promise<void>;
   alarm?: (alarm: chrome.alarms.Alarm) => Promise<void>;
@@ -29,6 +30,9 @@ function installChromeListeners(listeners: BackgroundListeners): void {
   (globalThis as unknown as { chrome: unknown }).chrome = {
     history: {
       onVisited: { addListener: vi.fn((cb) => (listeners.visited = cb)) },
+    },
+    tabs: {
+      onUpdated: { addListener: vi.fn((cb) => (listeners.tabUpdated = cb)) },
     },
     runtime: {
       onInstalled: { addListener: vi.fn((cb) => (listeners.installed = cb)) },
@@ -163,6 +167,68 @@ describe("background entrypoint", () => {
       expect(platform.deleteHistoryUrl).toHaveBeenCalledWith("https://youtube.com/watch"),
     );
     expect(platform.deleteHistoryUrl).toHaveBeenCalledOnce();
+  });
+
+  it("deletes urls when a tab title update reveals a keyword match", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const settings: Settings = {
+      ...DEFAULT_SETTINGS,
+      keywords: [{ id: "k", value: "secret", enabled: true }],
+    };
+    const platform = mockPlatform(settings);
+
+    await import("@/background/index");
+    listeners.tabUpdated?.(1, { title: "Secret Forum" }, {
+      id: 1,
+      url: "https://example.com/thread/42",
+      title: "Secret Forum",
+    } as chrome.tabs.Tab);
+
+    await vi.waitFor(() =>
+      expect(platform.deleteHistoryUrl).toHaveBeenCalledWith("https://example.com/thread/42"),
+    );
+    expect(platform.deleteHistoryUrl).toHaveBeenCalledOnce();
+  });
+
+  it("ignores tab updates that do not include a title change", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const settings: Settings = {
+      ...DEFAULT_SETTINGS,
+      keywords: [{ id: "k", value: "secret", enabled: true }],
+    };
+    const platform = mockPlatform(settings);
+
+    await import("@/background/index");
+    listeners.tabUpdated?.(1, { status: "complete" }, {
+      id: 1,
+      url: "https://example.com/secret-page",
+      title: "Boring",
+    } as chrome.tabs.Tab);
+
+    await new Promise((r) => setTimeout(r, 5));
+    expect(platform.deleteHistoryUrl).not.toHaveBeenCalled();
+  });
+
+  it("ignores tab title updates for non-http urls", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const settings: Settings = {
+      ...DEFAULT_SETTINGS,
+      keywords: [{ id: "k", value: "secret", enabled: true }],
+    };
+    const platform = mockPlatform(settings);
+
+    await import("@/background/index");
+    listeners.tabUpdated?.(1, { title: "secret newtab" }, {
+      id: 1,
+      url: "chrome://newtab/",
+      title: "secret newtab",
+    } as chrome.tabs.Tab);
+
+    await new Promise((r) => setTimeout(r, 5));
+    expect(platform.deleteHistoryUrl).not.toHaveBeenCalled();
   });
 
   it("routes cleanNow messages through the cleanup executor", async () => {

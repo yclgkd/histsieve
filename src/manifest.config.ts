@@ -7,7 +7,7 @@ export default defineManifest({
   description: "__MSG_extDesc__",
   default_locale: "en",
   version: pkg.version,
-  permissions: ["history", "alarms", "storage"],
+  permissions: ["history", "alarms", "storage", "tabs"],
   action: {
     default_popup: "src/ui/popup/index.html",
     default_title: "__MSG_extName__",

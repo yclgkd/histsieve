@@ -67,6 +67,20 @@ chrome.history.onVisited.addListener((item) => {
   );
 });
 
+// onVisited fires before the page loads, so title-only keyword matches are
+// invisible at that point. Re-check whenever a tab's title actually changes.
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (typeof changeInfo.title !== "string") return;
+  if (!tab.url) return;
+  void handleVisit(
+    { url: tab.url, title: changeInfo.title },
+    {
+      getSettings,
+      deleteUrl: deleteHistoryUrl,
+    },
+  );
+});
+
 chrome.runtime.onInstalled.addListener(async (details) => {
   await bootstrap();
   if (details.reason === "install") {
