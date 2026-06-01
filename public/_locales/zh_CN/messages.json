@@ -89,6 +89,12 @@
       "SKIPPED": { "content": "$2", "example": "2" }
     }
   },
+  "importDone": {
+    "message": "已导入 $COUNT$ 个关键词",
+    "placeholders": {
+      "COUNT": { "content": "$1", "example": "12" }
+    }
+  },
   "importDoneReplace": {
     "message": "已替换为 $COUNT$ 个关键词",
     "placeholders": {

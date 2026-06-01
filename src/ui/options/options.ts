@@ -482,6 +482,14 @@ async function handleImportFile(file: File): Promise<void> {
     return;
   }
 
+  if (settings.keywords.length === 0) {
+    const result = mergeKeywords(settings, parsed);
+    if (await commit(result.next)) {
+      showToast(t("importDone", [String(result.added)]));
+    }
+    return;
+  }
+
   const mode = await chooseImportMode(parsed.length, settings.keywords.length);
   if (mode === "cancel") return;
 

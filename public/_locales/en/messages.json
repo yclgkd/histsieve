@@ -89,6 +89,12 @@
       "SKIPPED": { "content": "$2", "example": "2" }
     }
   },
+  "importDone": {
+    "message": "Imported $COUNT$ keywords",
+    "placeholders": {
+      "COUNT": { "content": "$1", "example": "12" }
+    }
+  },
   "importDoneReplace": {
     "message": "Replaced with $COUNT$ keywords",
     "placeholders": {

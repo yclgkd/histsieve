@@ -27,6 +27,7 @@ const messages: Record<string, string> = {
   keywordInvalid: "Keyword must be 1-200 characters.",
   importEmpty: "No valid keywords found in file.",
   importError: "Import failed: invalid file format.",
+  importDone: "Imported $1$ keywords.",
   importDoneMerge: "Imported $1$, skipped $2$.",
   importDoneReplace: "Replaced with $1$ keywords.",
 };
@@ -104,7 +105,11 @@ async function loadOptions(initial: Settings): Promise<{
   }));
 
   await import("@/ui/options/options");
-  await vi.waitFor(() => expect(document.querySelectorAll("#kwList li")).toHaveLength(2));
+  await vi.waitFor(() =>
+    expect(document.querySelector("#activeKwCount")!.textContent).toBe(
+      String(initial.keywords.filter((keyword) => keyword.enabled).length),
+    ),
+  );
   return {
     emitStorageChange: (next: Settings) => onChange?.(next),
     saveSettings,
@@ -694,6 +699,37 @@ describe("options page", () => {
     ]);
     // one new keyword added, one duplicate skipped
     expect(document.querySelector("#saveStatusText")!.textContent).toBe("Imported 1, skipped 1.");
+  });
+
+  it("imports directly without asking for a mode when the list is empty", async () => {
+    setupChrome();
+    setupDom();
+    const initial = { ...baseSettings(), keywords: [] };
+    const { saveSettings } = await loadOptions(initial);
+    const dialog = document.querySelector<HTMLDialogElement>("#importModeDialog")!;
+    const showModal = vi.fn(() => {
+      dialog.returnValue = "merge";
+      dialog.dispatchEvent(new Event("close"));
+    });
+    dialog.showModal = showModal;
+    const prompt = vi.spyOn(window, "prompt").mockReturnValue("merge");
+
+    setImportFile(
+      exportFile([
+        { value: "reddit.com", enabled: true },
+        { value: "REDDIT.com", enabled: false },
+        { value: "mastodon.social", enabled: false },
+      ]),
+    );
+
+    await vi.waitFor(() => expect(document.querySelectorAll("#kwList li")).toHaveLength(2));
+    expect(showModal).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(saveSettings.mock.calls[0]![0].keywords.map((k: { value: string }) => k.value)).toEqual([
+      "reddit.com",
+      "mastodon.social",
+    ]);
+    expect(document.querySelector("#saveStatusText")!.textContent).toBe("Imported 2 keywords.");
   });
 
   it("replaces the whole keyword list when replace mode is chosen", async () => {
