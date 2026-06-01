@@ -15,13 +15,26 @@ export function compileKeywords(keywords: ReadonlyArray<Keyword>): string[] {
   return needles;
 }
 
+function safeDecodeUrl(url: string): string {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+}
+
 export function matchesAnyNeedle(
   url: string,
   title: string | null | undefined,
   needles: ReadonlyArray<string>,
 ): boolean {
   if (needles.length === 0) return false;
-  const haystack = `${url}\n${title ?? ""}`.toLowerCase();
+  // Chrome stores URLs with non-ASCII chars percent-encoded. Including the
+  // decoded form lets keywords typed in the user's native script still match.
+  const decoded = safeDecodeUrl(url);
+  const haystack = (
+    decoded === url ? `${url}\n${title ?? ""}` : `${url}\n${decoded}\n${title ?? ""}`
+  ).toLowerCase();
   for (const needle of needles) {
     if (haystack.includes(needle)) return true;
   }

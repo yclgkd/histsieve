@@ -71,4 +71,28 @@ describe("matchesAnyKeyword", () => {
   it("ignores leading/trailing whitespace in keyword", () => {
     expect(matchesAnyKeyword("https://github.com", "", [kw("  github  ")])).toBe(true);
   });
+
+  it("matches non-ascii keyword against percent-encoded url path", () => {
+    // Chrome stores URLs in canonical form: non-ASCII path chars are %-encoded.
+    // A keyword the user typed in their native script should still match.
+    expect(matchesAnyKeyword("https://example.com/%E4%B8%AD%E6%96%87", "", [kw("中文")])).toBe(
+      true,
+    );
+  });
+
+  it("matches non-ascii keyword against percent-encoded query", () => {
+    expect(
+      matchesAnyKeyword("https://example.com/search?q=%E7%A7%98%E5%AF%86", null, [kw("秘密")]),
+    ).toBe(true);
+  });
+
+  it("tolerates malformed percent-encoding without throwing", () => {
+    expect(() =>
+      matchesAnyKeyword("https://example.com/%E4%B8", "broken", [kw("anything")]),
+    ).not.toThrow();
+    // Falls back to raw url when decoding fails; raw substring still works.
+    expect(matchesAnyKeyword("https://example.com/%E4%B8", "broken", [kw("example.com")])).toBe(
+      true,
+    );
+  });
 });
