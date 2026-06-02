@@ -1,7 +1,7 @@
 {
   "extName": { "message": "HistSieve" },
   "extDesc": {
-    "message": "Wipe browser history by keyword — in real time, on a schedule, or at browser startup."
+    "message": "Clean Chrome history by keyword in real time, on a schedule, or at browser startup."
   },
   "optionsTitle": { "message": "HistSieve Settings" },
 
@@ -41,7 +41,7 @@
   "btnImportMerge": { "message": "Merge" },
   "btnImportReplace": { "message": "Replace" },
   "kwEmpty": {
-    "message": "No keywords yet — add your first one above. Try youtube.com, reddit.com, or any word you'd like wiped from history."
+    "message": "No keywords yet — add your first one above. Try youtube.com, reddit.com, or any word you'd like removed from history."
   },
   "hintClickToEdit": { "message": "Click to edit" },
   "hintClickToReveal": { "message": "Click to reveal" },

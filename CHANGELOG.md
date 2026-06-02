@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 - 2026-06-02
+
+- Disable automatic cleanup by default for safer first-run behavior.
+- Harden scheduled cleanup, startup cleanup, and last cleanup timestamp handling.
+- Improve manual cleanup disabled states and keyword deletion confirmation.
+- Validate release packages for required permissions and excluded metadata.
+- Improve English description wording for Chrome history search terms.
+
 ## 0.2.0 - 2026-05-24
 
 - Hide keyword values by default; reveal individual rules or toggle all visible from the options page.
