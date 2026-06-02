@@ -11,6 +11,7 @@ function makeDeps(overrides: Partial<Parameters<typeof createCleanupExecutor>[0]
     saveSettings: vi.fn(async (next: typeof settings) => {
       settings = next;
     }),
+    saveLastCleanAt: vi.fn(async (_ts: number) => {}),
     deleteRange: vi.fn(async (_s: number, _e: number) => {}),
     deleteAll: vi.fn(async () => {}),
     searchHistory: vi.fn(async () => [] as chrome.history.HistoryItem[]),
@@ -49,7 +50,8 @@ describe("createCleanupExecutor", () => {
       deletedByKeyword: 0,
       sweepTruncated: false,
     });
-    expect(deps.saveSettings).toHaveBeenCalledOnce();
+    expect(deps.saveLastCleanAt).toHaveBeenCalledOnce();
+    expect(deps.saveSettings).not.toHaveBeenCalled();
   });
 
   it("clears the in-flight cleanup after it settles", async () => {
@@ -80,6 +82,23 @@ describe("createCleanupExecutor", () => {
 
     await executeCleanup();
 
-    expect(deps.saveSettings).toHaveBeenCalledWith({ ...latestSettings, lastCleanAt: NOW });
+    expect(deps.saveLastCleanAt).toHaveBeenCalledWith(NOW);
+    expect(deps.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("updates only lastCleanAt so cleanup completion cannot overwrite concurrent settings writes", async () => {
+    const firstSettings = setCleanupConfig(DEFAULT_SETTINGS, {
+      scope: "olderThan",
+      olderThanDays: 7,
+    });
+    const deps = makeDeps({
+      getSettings: vi.fn().mockResolvedValue(firstSettings),
+    });
+    const executeCleanup = createCleanupExecutor(deps);
+
+    await executeCleanup();
+
+    expect(deps.saveLastCleanAt).toHaveBeenCalledWith(NOW);
+    expect(deps.saveSettings).not.toHaveBeenCalled();
   });
 });

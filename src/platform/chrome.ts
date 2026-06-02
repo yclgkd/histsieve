@@ -2,6 +2,7 @@ import { DEFAULT_SETTINGS, validateSettings } from "@/core/settings";
 import type { Settings } from "@/core/types";
 
 const SETTINGS_KEY = "histsieve.settings.v1";
+const LAST_CLEAN_AT_KEY = "histsieve.lastCleanAt.v1";
 
 export type StorageArea = "sync" | "local";
 
@@ -12,12 +13,21 @@ function storage() {
 }
 
 export async function loadSettings(): Promise<Settings> {
-  const result = await storage().get(SETTINGS_KEY);
-  return validateSettings(result[SETTINGS_KEY]);
+  const result = await storage().get([SETTINGS_KEY, LAST_CLEAN_AT_KEY]);
+  const settings = validateSettings(result[SETTINGS_KEY]);
+  const storedLastCleanAt = result[LAST_CLEAN_AT_KEY];
+  if (typeof storedLastCleanAt === "number" && Number.isFinite(storedLastCleanAt)) {
+    return { ...settings, lastCleanAt: storedLastCleanAt };
+  }
+  return settings;
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {
   await storage().set({ [SETTINGS_KEY]: settings });
+}
+
+export async function saveLastCleanAt(ts: number): Promise<void> {
+  await storage().set({ [LAST_CLEAN_AT_KEY]: ts });
 }
 
 export function onSettingsChanged(handler: (settings: Settings) => void): () => void {
@@ -26,9 +36,12 @@ export function onSettingsChanged(handler: (settings: Settings) => void): () => 
     areaName: string,
   ): void => {
     if (areaName !== STORAGE_AREA) return;
-    const change = changes[SETTINGS_KEY];
-    if (!change) return;
-    handler(validateSettings(change.newValue));
+    if (!changes[SETTINGS_KEY] && !changes[LAST_CLEAN_AT_KEY]) return;
+    void loadSettings()
+      .then(handler)
+      .catch((err) => {
+        console.warn("[histsieve] failed to reload settings after storage change", err);
+      });
   };
   chrome.storage.onChanged.addListener(listener);
   return () => chrome.storage.onChanged.removeListener(listener);
@@ -64,4 +77,4 @@ export async function getAlarm(name: string): Promise<chrome.alarms.Alarm | unde
   return chrome.alarms.get(name);
 }
 
-export { DEFAULT_SETTINGS, SETTINGS_KEY };
+export { DEFAULT_SETTINGS, LAST_CLEAN_AT_KEY, SETTINGS_KEY };

@@ -17,6 +17,7 @@
   "popupNever": { "message": "尚未清理" },
 
   "btnCleanAll": { "message": "删除全部浏览历史" },
+  "btnCleanDisabled": { "message": "启用 HistSieve 后才能清理历史" },
   "btnCleanOlder": {
     "message": "删除超过 $DAYS$ 天的浏览历史",
     "placeholders": {
@@ -61,6 +62,12 @@
   "keywordHiddenRevealLabel": { "message": "显示隐藏关键词" },
   "keywordDeleteLabel": {
     "message": "删除关键词：$KEYWORD$",
+    "placeholders": {
+      "KEYWORD": { "content": "$1", "example": "youtube.com" }
+    }
+  },
+  "keywordDeleteConfirm": {
+    "message": "删除关键词「$KEYWORD$」？",
     "placeholders": {
       "KEYWORD": { "content": "$1", "example": "youtube.com" }
     }

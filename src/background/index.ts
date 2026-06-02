@@ -8,6 +8,7 @@ import {
   getAlarm,
   loadSettings,
   onSettingsChanged,
+  saveLastCleanAt,
   saveSettings,
   searchHistory,
 } from "@/platform/chrome";
@@ -18,6 +19,12 @@ import { ALARM_NAME, syncAlarms } from "./scheduler";
 
 let cachedSettings: Settings | null = null;
 let inFlightLoad: Promise<Settings> | null = null;
+
+function logAsync(label: string, promise: Promise<unknown>): void {
+  void promise.catch((err) => {
+    console.warn(label, err);
+  });
+}
 
 async function getSettings(): Promise<Settings> {
   if (cachedSettings) return cachedSettings;
@@ -32,9 +39,16 @@ async function getSettings(): Promise<Settings> {
   return loaded;
 }
 
+async function reloadSettings(): Promise<Settings> {
+  const settings = await loadSettings();
+  cachedSettings = settings;
+  return settings;
+}
+
 const executeCleanup = createCleanupExecutor({
   getSettings,
   saveSettings,
+  saveLastCleanAt,
   setCachedSettings: (settings) => {
     cachedSettings = settings;
   },
@@ -54,17 +68,23 @@ async function bootstrap(): Promise<Settings> {
 
 onSettingsChanged((next) => {
   cachedSettings = next;
-  void syncAlarms(next, { createAlarm, clearAlarm, getAlarm });
+  logAsync(
+    "[histsieve] alarm sync failed",
+    syncAlarms(next, { createAlarm, clearAlarm, getAlarm }),
+  );
 });
 
 chrome.history.onVisited.addListener((item) => {
   if (!item.url) return;
-  void handleVisit(
-    { url: item.url, title: item.title },
-    {
-      getSettings,
-      deleteUrl: deleteHistoryUrl,
-    },
+  logAsync(
+    "[histsieve] visit handling failed",
+    handleVisit(
+      { url: item.url, title: item.title },
+      {
+        getSettings,
+        deleteUrl: deleteHistoryUrl,
+      },
+    ),
   );
 });
 
@@ -73,12 +93,15 @@ chrome.history.onVisited.addListener((item) => {
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   if (!changeInfo.title) return;
   if (!tab.url) return;
-  void handleVisit(
-    { url: tab.url, title: changeInfo.title },
-    {
-      getSettings,
-      deleteUrl: deleteHistoryUrl,
-    },
+  logAsync(
+    "[histsieve] tab title handling failed",
+    handleVisit(
+      { url: tab.url, title: changeInfo.title },
+      {
+        getSettings,
+        deleteUrl: deleteHistoryUrl,
+      },
+    ),
   );
 });
 
@@ -99,6 +122,8 @@ chrome.runtime.onStartup.addListener(async () => {
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== ALARM_NAME) return;
   try {
+    const settings = await reloadSettings();
+    if (!settings.enabled || !settings.cleanup.intervalEnabled) return;
     await executeCleanup();
   } catch (err) {
     console.warn("[histsieve] scheduled cleanup failed", err);

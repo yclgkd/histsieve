@@ -1,10 +1,10 @@
-import { withLastCleanAt } from "@/core/settings";
 import type { Settings } from "@/core/types";
 import { type CleanerDeps, type CleanupResult, runCleanup } from "./cleaner";
 
 export type CleanupExecutorDeps = CleanerDeps & {
   getSettings: () => Promise<Settings>;
   saveSettings: (settings: Settings) => Promise<void>;
+  saveLastCleanAt: (ts: number) => Promise<void>;
   setCachedSettings?: (settings: Settings) => void;
 };
 
@@ -15,10 +15,7 @@ export function createCleanupExecutor(deps: CleanupExecutorDeps): () => Promise<
     const settings = await deps.getSettings();
     const result = await runCleanup(settings, deps);
     if (result.cleanedAt !== null) {
-      const latestSettings = await deps.getSettings();
-      const updated = withLastCleanAt(latestSettings, result.cleanedAt);
-      await deps.saveSettings(updated);
-      deps.setCachedSettings?.(updated);
+      await deps.saveLastCleanAt(result.cleanedAt);
     }
     return result;
   };

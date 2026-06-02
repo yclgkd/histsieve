@@ -7,9 +7,9 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   enabled: true,
   keywords: Object.freeze([]),
   cleanup: Object.freeze({
-    intervalEnabled: true,
+    intervalEnabled: false,
     intervalHours: 24,
-    onStartup: true,
+    onStartup: false,
     scope: "olderThan",
     olderThanDays: 30,
   }),
@@ -18,6 +18,8 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
 
 const MIN_INTERVAL_HOURS = 1;
 const MIN_DAYS = 1;
+const MAX_INTERVAL_HOURS = 720;
+const MAX_DAYS = 3650;
 export const MAX_KEYWORD_LENGTH = 200;
 
 function sanitizeKeywordValue(raw: string): string | null {
@@ -30,10 +32,10 @@ export function isValidKeywordValue(raw: unknown): raw is string {
   return typeof raw === "string" && sanitizeKeywordValue(raw) !== null;
 }
 
-function clampInt(n: unknown, min: number, fallback: number): number {
+function clampInt(n: unknown, min: number, max: number, fallback: number): number {
   if (typeof n !== "number" || !Number.isFinite(n)) return fallback;
   const r = Math.floor(n);
-  return r < min ? min : r;
+  return Math.min(max, r < min ? min : r);
 }
 
 function generateId(): string {
@@ -64,10 +66,15 @@ function sanitizeCleanup(input: unknown): CleanupConfig {
   return {
     intervalEnabled:
       typeof c.intervalEnabled === "boolean" ? c.intervalEnabled : def.intervalEnabled,
-    intervalHours: clampInt(c.intervalHours, MIN_INTERVAL_HOURS, def.intervalHours),
+    intervalHours: clampInt(
+      c.intervalHours,
+      MIN_INTERVAL_HOURS,
+      MAX_INTERVAL_HOURS,
+      def.intervalHours,
+    ),
     onStartup: typeof c.onStartup === "boolean" ? c.onStartup : def.onStartup,
     scope: c.scope === "all" || c.scope === "olderThan" ? c.scope : def.scope,
-    olderThanDays: clampInt(c.olderThanDays, MIN_DAYS, def.olderThanDays),
+    olderThanDays: clampInt(c.olderThanDays, MIN_DAYS, MAX_DAYS, def.olderThanDays),
   };
 }
 
@@ -226,5 +233,13 @@ export function mergeKeywords(settings: Settings, incoming: ReadonlyArray<Keywor
 }
 
 export function replaceKeywords(settings: Settings, incoming: ReadonlyArray<Keyword>): Settings {
-  return { ...settings, keywords: [...incoming] };
+  const seen = new Set<string>();
+  const deduped: Keyword[] = [];
+  for (const kw of incoming) {
+    const norm = normalizeKeywordValue(kw.value);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    deduped.push(kw);
+  }
+  return { ...settings, keywords: deduped };
 }

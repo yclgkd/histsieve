@@ -15,6 +15,7 @@ const installChrome = (messages: Record<string, string>) => {
 };
 
 const baseMessages = {
+  btnCleanDisabled: "Enable HistSieve to clean history",
   btnCleanAll: "Delete all browser history",
   btnCleanOlder: "Delete history older than $1$ days",
   btnConfirmAll: "Click again to confirm",
@@ -61,6 +62,33 @@ describe("attachCleanButton", () => {
     });
     expect(button.textContent).toBe("Delete history older than 14 days");
     expect(button.classList.contains("danger")).toBe(false);
+  });
+
+  it("disables cleanup while HistSieve is disabled", () => {
+    const button = setupDom();
+    attachCleanButton({
+      button,
+      getSettings: () => ({ ...DEFAULT_SETTINGS, enabled: false }),
+      runCleanup: async () => ({ ok: true }),
+    });
+
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe("Enable HistSieve to clean history");
+  });
+
+  it("does not run cleanup when disabled settings are clicked programmatically", async () => {
+    const button = setupDom();
+    const runCleanup = vi.fn(async () => ({ ok: true }));
+    attachCleanButton({
+      button,
+      getSettings: () => ({ ...DEFAULT_SETTINGS, enabled: false }),
+      runCleanup,
+    });
+
+    button.click();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(runCleanup).not.toHaveBeenCalled();
   });
 
   it("renders the danger style when scope=all", () => {
@@ -263,6 +291,26 @@ describe("attachCleanButton", () => {
     expect(button.classList.contains("confirming")).toBe(false);
     expect(button.textContent).toBe("Delete history older than 10 days");
     expect(button.classList.contains("danger")).toBe(false);
+  });
+
+  it("refresh() cancels all-history confirmation when HistSieve is disabled", () => {
+    const button = setupDom();
+    let s = setCleanupConfig(DEFAULT_SETTINGS, { scope: "all" });
+    const handle = attachCleanButton({
+      button,
+      getSettings: () => s,
+      runCleanup: async () => ({ ok: true }),
+    });
+
+    button.click();
+    expect(button.classList.contains("confirming")).toBe(true);
+
+    s = { ...s, enabled: false };
+    handle.refresh();
+
+    expect(button.classList.contains("confirming")).toBe(false);
+    expect(button.disabled).toBe(true);
+    expect(button.textContent).toBe("Enable HistSieve to clean history");
   });
 
   it("refresh() is a no-op while showing success outcome (does not stomp the message)", async () => {

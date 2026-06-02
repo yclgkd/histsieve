@@ -265,6 +265,7 @@ function renderKeywordRow(kw: Keyword): HTMLLIElement {
   del.setAttribute("aria-label", deleteLabel);
   del.appendChild(makeTrashIcon());
   del.addEventListener("click", async () => {
+    if (!window.confirm(t("keywordDeleteConfirm", [kw.value]))) return;
     if (disclosedKeywordId === kw.id) {
       disclosedKeywordId = null;
       editingKeywordId = null;
@@ -501,8 +502,9 @@ async function handleImportFile(file: File): Promise<void> {
     return;
   }
 
-  if (await commit(replaceKeywords(settings, parsed))) {
-    showToast(t("importDoneReplace", [String(parsed.length)]));
+  const next = replaceKeywords(settings, parsed);
+  if (await commit(next)) {
+    showToast(t("importDoneReplace", [String(next.keywords.length)]));
   }
 }
 
@@ -567,7 +569,10 @@ function wireKeywordForm(): void {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const value = input.value.trim();
-    if (value.length === 0) return;
+    if (value.length === 0) {
+      showKeywordError(t("keywordInvalid"), input);
+      return;
+    }
     if (!isValidKeywordValue(value)) {
       showKeywordError(t("keywordInvalid"), input);
       return;

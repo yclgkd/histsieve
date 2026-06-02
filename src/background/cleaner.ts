@@ -63,6 +63,7 @@ async function sweepKeywords(
   let deleted = 0;
   let scanned = 0;
   let pageEndTime = sweepEnd;
+  let possiblySkippedBoundaryTimestamp = false;
 
   while (pageEndTime >= sweepStart) {
     if (scanned >= MAX_SWEEP_ITEMS) {
@@ -87,14 +88,17 @@ async function sweepKeywords(
     deleted += await deleteUrls(deps, matches);
 
     if (items.length < SWEEP_PAGE_SIZE) break;
+    possiblySkippedBoundaryTimestamp = true;
     const oldest = oldestVisitTime(items);
-    if (oldest === null || oldest <= sweepStart) break;
+    if (oldest === null) return { deleted, truncated: true };
+    if (oldest <= sweepStart) return { deleted, truncated: true };
+    if (hasVisitTimeTie(items, oldest)) return { deleted, truncated: true };
     const nextEndTime = oldest - HISTORY_TIME_EPSILON_MS;
     if (nextEndTime >= pageEndTime) break;
     pageEndTime = nextEndTime;
   }
 
-  return { deleted, truncated: false };
+  return { deleted, truncated: possiblySkippedBoundaryTimestamp };
 }
 
 async function deleteUrls(deps: CleanerDeps, urls: ReadonlyArray<string>): Promise<number> {
@@ -120,4 +124,17 @@ function oldestVisitTime(items: ReadonlyArray<chrome.history.HistoryItem>): numb
     oldest = oldest === null ? item.lastVisitTime : Math.min(oldest, item.lastVisitTime);
   }
   return oldest;
+}
+
+function hasVisitTimeTie(
+  items: ReadonlyArray<chrome.history.HistoryItem>,
+  visitTime: number,
+): boolean {
+  let matches = 0;
+  for (const item of items) {
+    if (item.lastVisitTime !== visitTime) continue;
+    matches += 1;
+    if (matches > 1) return true;
+  }
+  return false;
 }

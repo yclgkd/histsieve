@@ -2,6 +2,9 @@ import type { Settings } from "@/core/types";
 import { t } from "./i18n";
 
 export function getCleanButtonText(settings: Settings): string {
+  if (!settings.enabled) {
+    return t("btnCleanDisabled");
+  }
   if (settings.cleanup.scope === "all") {
     return t("btnCleanAll");
   }
@@ -61,12 +64,13 @@ export function attachCleanButton(opts: CleanButtonOptions): CleanButtonHandle {
     if (inFlight || revertTimer !== null) return;
     const s = getSettings();
     if (confirming) {
-      if (s.cleanup.scope === "all") return;
+      if (s.enabled && s.cleanup.scope === "all") return;
       cancelConfirm();
     }
     clearStateClasses();
     button.textContent = getCleanButtonText(s);
-    button.classList.toggle("danger", s.cleanup.scope === "all");
+    button.disabled = !s.enabled;
+    button.classList.toggle("danger", s.enabled && s.cleanup.scope === "all");
   };
 
   const enterConfirmState = (): void => {
@@ -118,6 +122,10 @@ export function attachCleanButton(opts: CleanButtonOptions): CleanButtonHandle {
   button.addEventListener("click", async () => {
     if (inFlight) return;
     const s = getSettings();
+    if (!s.enabled) {
+      refresh();
+      return;
+    }
     if (s.cleanup.scope === "all" && !confirming) {
       enterConfirmState();
       return;

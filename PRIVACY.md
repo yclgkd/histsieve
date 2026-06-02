@@ -30,7 +30,8 @@ features.
 
 HistSieve uses the `history` permission to find and delete browser history entries
 that match user-configured rules. It uses `alarms` for scheduled cleanup and
-`storage` for local settings.
+`storage` for local settings. It uses `tabs` to read tab URLs and titles locally
+so title-only keyword rules can be matched after a page title loads.
 
 ## Limited Use
 

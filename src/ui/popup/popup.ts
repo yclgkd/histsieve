@@ -30,8 +30,18 @@ async function init(): Promise<void> {
   render();
 
   $<HTMLInputElement>("#enabled").addEventListener("change", async (e) => {
+    const previous = settings;
     settings = { ...settings, enabled: (e.target as HTMLInputElement).checked };
-    await saveSettings(settings);
+    render();
+    cleanBtn.refresh();
+    try {
+      await saveSettings(settings);
+    } catch (err) {
+      console.warn("[histsieve] save settings failed", err);
+      settings = previous;
+      render();
+      cleanBtn.refresh();
+    }
   });
 
   const cleanBtn: CleanButtonHandle = attachCleanButton({

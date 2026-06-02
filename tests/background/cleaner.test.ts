@@ -183,6 +183,45 @@ describe("runCleanup — keyword sweep result", () => {
     expect(result.sweepTruncated).toBe(true);
     expect(result.cleanedAt).toBe(NOW);
   });
+
+  it("reports truncation when pagination cannot advance without skipping timestamp ties", async () => {
+    const s = addKeyword(
+      setCleanupConfig(DEFAULT_SETTINGS, { scope: "olderThan", olderThanDays: 7 }),
+      "match",
+    );
+    const page: chrome.history.HistoryItem[] = Array.from({ length: SWEEP_PAGE_SIZE }, (_, i) => ({
+      url: i === 0 ? "https://match.example/" : `https://example.com/${i}`,
+      title: "",
+      id: `same-${i}`,
+      lastVisitTime: NOW,
+    }));
+    const deps = makeDeps({ searchHistory: vi.fn(async () => page) });
+
+    const result = await runCleanup(s, deps);
+
+    expect(deps.deleteUrl).toHaveBeenCalledWith("https://match.example/");
+    expect(result.sweepTruncated).toBe(true);
+  });
+
+  it("reports truncation when a full page ends with a single boundary timestamp", async () => {
+    const s = addKeyword(
+      setCleanupConfig(DEFAULT_SETTINGS, { scope: "olderThan", olderThanDays: 7 }),
+      "match",
+    );
+    const page: chrome.history.HistoryItem[] = Array.from({ length: SWEEP_PAGE_SIZE }, (_, i) => ({
+      url:
+        i === SWEEP_PAGE_SIZE - 1 ? "https://match.example/boundary" : `https://example.com/${i}`,
+      title: "",
+      id: `boundary-${i}`,
+      lastVisitTime: i === SWEEP_PAGE_SIZE - 1 ? NOW - 100 : NOW - i,
+    }));
+    const deps = makeDeps({ searchHistory: vi.fn(async () => page) });
+
+    const result = await runCleanup(s, deps);
+
+    expect(deps.deleteUrl).toHaveBeenCalledWith("https://match.example/boundary");
+    expect(result.sweepTruncated).toBe(true);
+  });
 });
 
 describe("runCleanup — disabled", () => {

@@ -19,9 +19,9 @@ describe("DEFAULT_SETTINGS", () => {
   it("has sane defaults", () => {
     expect(DEFAULT_SETTINGS.enabled).toBe(true);
     expect(DEFAULT_SETTINGS.keywords).toEqual([]);
-    expect(DEFAULT_SETTINGS.cleanup.intervalEnabled).toBe(true);
+    expect(DEFAULT_SETTINGS.cleanup.intervalEnabled).toBe(false);
     expect(DEFAULT_SETTINGS.cleanup.intervalHours).toBeGreaterThan(0);
-    expect(DEFAULT_SETTINGS.cleanup.onStartup).toBe(true);
+    expect(DEFAULT_SETTINGS.cleanup.onStartup).toBe(false);
     expect(DEFAULT_SETTINGS.cleanup.scope).toBe("olderThan");
     expect(DEFAULT_SETTINGS.cleanup.olderThanDays).toBeGreaterThan(0);
     expect(DEFAULT_SETTINGS.lastCleanAt).toBeNull();
@@ -352,5 +352,15 @@ describe("setCleanupConfig", () => {
     const next = setCleanupConfig(DEFAULT_SETTINGS, { intervalHours: 0, olderThanDays: 0 });
     expect(next.cleanup.intervalHours).toBeGreaterThanOrEqual(1);
     expect(next.cleanup.olderThanDays).toBeGreaterThanOrEqual(1);
+  });
+
+  it("clamps numeric cleanup values to supported maximums", () => {
+    const next = setCleanupConfig(DEFAULT_SETTINGS, {
+      intervalHours: 999_999,
+      olderThanDays: 999_999,
+    });
+
+    expect(next.cleanup.intervalHours).toBe(720);
+    expect(next.cleanup.olderThanDays).toBe(3650);
   });
 });

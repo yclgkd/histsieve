@@ -17,6 +17,7 @@ const settings: Settings = {
 };
 
 const messages: Record<string, string> = {
+  btnCleanDisabled: "Enable HistSieve to clean history",
   btnCleanAll: "Delete all browser history",
   btnCleanOlder: "Delete history older than $1$ days",
   btnConfirmAll: "Click again to confirm",
@@ -49,14 +50,14 @@ function setupChrome(sendMessage = vi.fn(async () => ({ ok: true, sweepTruncated
   };
 }
 
-async function loadPopup(): Promise<{
+async function loadPopup(initial: Settings = settings): Promise<{
   emitStorageChange: (next: Settings) => void;
   saveSettings: ReturnType<typeof vi.fn>;
 }> {
   let onChange: ((settings: Settings) => void) | null = null;
   const saveSettings = vi.fn(async () => {});
   vi.doMock("@/platform/chrome", () => ({
-    loadSettings: vi.fn(async () => settings),
+    loadSettings: vi.fn(async () => initial),
     saveSettings,
     onSettingsChanged: vi.fn((handler: (next: Settings) => void) => {
       onChange = handler;
@@ -105,6 +106,32 @@ describe("popup page", () => {
 
     await vi.waitFor(() => expect(saveSettings).toHaveBeenCalledOnce());
     expect(saveSettings.mock.calls[0]![0].enabled).toBe(false);
+  });
+
+  it("rolls the enable toggle back when saving fails", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadPopup();
+    saveSettings.mockRejectedValueOnce(new Error("storage unavailable"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const enabled = document.querySelector<HTMLInputElement>("#enabled")!;
+
+    enabled.checked = false;
+    enabled.dispatchEvent(new Event("change", { bubbles: true }));
+
+    await vi.waitFor(() => expect(enabled.checked).toBe(true));
+    expect(warn).toHaveBeenCalledWith("[histsieve] save settings failed", expect.any(Error));
+    warn.mockRestore();
+  });
+
+  it("disables manual cleanup when HistSieve is disabled", async () => {
+    setupChrome();
+    setupDom();
+    await loadPopup({ ...settings, enabled: false });
+    const cleanNow = document.querySelector<HTMLButtonElement>("#cleanNow")!;
+
+    expect(cleanNow.disabled).toBe(true);
+    expect(cleanNow.textContent).toBe("Enable HistSieve to clean history");
   });
 
   it("opens the options page from the settings button", async () => {

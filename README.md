@@ -31,6 +31,7 @@ See [PRIVACY.md](./PRIVACY.md) for the full privacy statement.
 - `history`: read and delete browser history entries according to the user's rules.
 - `alarms`: schedule recurring cleanup.
 - `storage`: save settings and keyword rules locally.
+- `tabs`: read tab URLs and titles locally so title-only keyword matches can be removed.
 
 HistSieve does not request host permissions.
 
@@ -55,8 +56,9 @@ pnpm assets:store
 pnpm build:release
 ```
 
-`pnpm assets:store` renders product screenshots with local Chrome and uses `sips`
-for icon PNGs. Set `CHROME_PATH` if Chrome is not installed in the default location.
+`pnpm assets:store` renders product screenshots with local Chrome and uses macOS
+`sips` for icon PNGs. Set `CHROME_PATH` if Chrome is not installed in the default
+location.
 
 The upload package is generated under `release/`.
 

@@ -45,6 +45,29 @@ describe("handleRuntimeMessage", () => {
     );
   });
 
+  it("responds with ok=false when cleanup is disabled and no cleanup ran", async () => {
+    const sendResponse = vi.fn();
+    const handled = handleRuntimeMessage(
+      { type: "histsieve.cleanNow" },
+      {
+        executeCleanup: vi.fn(async () => ({
+          cleanedAt: null,
+          deletedByKeyword: 0,
+          sweepTruncated: false,
+        })),
+      },
+      sendResponse,
+    );
+
+    expect(handled).toBe(true);
+    await vi.waitFor(() =>
+      expect(sendResponse).toHaveBeenCalledWith({
+        ok: false,
+        error: "cleanup_disabled",
+      }),
+    );
+  });
+
   it("responds with ok=false when cleanup fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const sendResponse = vi.fn();

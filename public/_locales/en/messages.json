@@ -17,6 +17,7 @@
   "popupNever": { "message": "Not yet" },
 
   "btnCleanAll": { "message": "Delete all browser history" },
+  "btnCleanDisabled": { "message": "Enable HistSieve to clean history" },
   "btnCleanOlder": {
     "message": "Delete history older than $DAYS$ days",
     "placeholders": {
@@ -61,6 +62,12 @@
   "keywordHiddenRevealLabel": { "message": "Reveal hidden keyword" },
   "keywordDeleteLabel": {
     "message": "Delete keyword: $KEYWORD$",
+    "placeholders": {
+      "KEYWORD": { "content": "$1", "example": "youtube.com" }
+    }
+  },
+  "keywordDeleteConfirm": {
+    "message": "Delete keyword $KEYWORD$?",
     "placeholders": {
       "KEYWORD": { "content": "$1", "example": "youtube.com" }
     }

@@ -5,6 +5,7 @@ import type { Settings } from "@/core/types";
 
 const messages: Record<string, string> = {
   btnCleanAll: "Delete all browser history",
+  btnCleanDisabled: "Enable HistSieve to clean history",
   btnCleanOlder: "Delete history older than $1$ days",
   btnConfirmAll: "Click again to confirm",
   popupCleaning: "Cleaning...",
@@ -20,6 +21,7 @@ const messages: Record<string, string> = {
   keywordEditLabel: "Edit keyword: $1$",
   keywordHiddenRevealLabel: "Reveal hidden keyword",
   keywordDeleteLabel: "Delete keyword: $1$",
+  keywordDeleteConfirm: "Delete keyword $1$?",
   keywordEditInputLabel: "Keyword value",
   btnShowKeywords: "Show keywords",
   btnHideKeywords: "Hide keywords",
@@ -176,6 +178,7 @@ describe("options page", () => {
     setupChrome();
     setupDom();
     const { saveSettings } = await loadOptions(baseSettings());
+    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     document.querySelector<HTMLButtonElement>("#kwPrivacyToggle")!.click();
     document.querySelector<HTMLButtonElement>("#kwList li button.danger")!.click();
@@ -369,6 +372,7 @@ describe("options page", () => {
     setupChrome();
     setupDom();
     const { saveSettings } = await loadOptions(baseSettings());
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     disclose(0);
     rowAt(0).querySelector<HTMLButtonElement>("button.danger")!.click();
@@ -377,6 +381,21 @@ describe("options page", () => {
     expect(
       saveSettings.mock.calls.at(-1)![0].keywords.map((k: { value: string }) => k.value),
     ).toEqual(["github.com"]);
+    expect(confirm).toHaveBeenCalledWith("Delete keyword youtube.com?");
+  });
+
+  it("keeps a keyword when delete confirmation is canceled", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions(baseSettings());
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+
+    disclose(0);
+    rowAt(0).querySelector<HTMLButtonElement>("button.danger")!.click();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelectorAll("#kwList li")).toHaveLength(2);
+    expect(saveSettings).not.toHaveBeenCalled();
   });
 
   it("edits the real keyword value via two-click flow", async () => {
@@ -532,6 +551,25 @@ describe("options page", () => {
     expect(saveSettings).not.toHaveBeenCalled();
   });
 
+  it("shows validation feedback for whitespace-only keyword submissions", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions(baseSettings());
+    const input = document.querySelector<HTMLInputElement>("#kwInput")!;
+    const form = document.querySelector<HTMLFormElement>("#kwForm")!;
+
+    input.value = "   ";
+    form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() =>
+      expect(document.querySelector("#kwError")!.textContent).toBe(
+        "Keyword must be 1-200 characters.",
+      ),
+    );
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
   it("commits a keyword edit when Enter is pressed", async () => {
     setupChrome();
     setupDom();
@@ -623,6 +661,24 @@ describe("options page", () => {
 
     await vi.waitFor(() => expect(intervalHours.value).toBe("1"));
     expect(saveSettings.mock.calls[0]![0].cleanup.intervalHours).toBe(1);
+  });
+
+  it("clamps cleanup number inputs to their supported maximums", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions(baseSettings());
+    const intervalHours = document.querySelector<HTMLInputElement>("#intervalHours")!;
+    const olderThanDays = document.querySelector<HTMLInputElement>("#olderThanDays")!;
+
+    intervalHours.value = "999999";
+    intervalHours.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(intervalHours.value).toBe("720"));
+    expect(saveSettings.mock.calls.at(-1)![0].cleanup.intervalHours).toBe(720);
+
+    olderThanDays.value = "999999";
+    olderThanDays.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(olderThanDays.value).toBe("3650"));
+    expect(saveSettings.mock.calls.at(-1)![0].cleanup.olderThanDays).toBe(3650);
   });
 
   it("rerenders when another extension context changes settings", async () => {
@@ -739,6 +795,28 @@ describe("options page", () => {
     stubImportMode("replace");
 
     setImportFile(exportFile([{ value: "reddit.com", enabled: false }]));
+
+    await vi.waitFor(() => expect(document.querySelectorAll("#kwList li")).toHaveLength(1));
+    expect(saveSettings.mock.calls[0]![0].keywords.map((k: { value: string }) => k.value)).toEqual([
+      "reddit.com",
+    ]);
+    expect(document.querySelector("#saveStatusText")!.textContent).toBe(
+      "Replaced with 1 keywords.",
+    );
+  });
+
+  it("dedupes imported keywords when replace mode is chosen", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions(baseSettings());
+    stubImportMode("replace");
+
+    setImportFile(
+      exportFile([
+        { value: "reddit.com", enabled: false },
+        { value: "REDDIT.com", enabled: true },
+      ]),
+    );
 
     await vi.waitFor(() => expect(document.querySelectorAll("#kwList li")).toHaveLength(1));
     expect(saveSettings.mock.calls[0]![0].keywords.map((k: { value: string }) => k.value)).toEqual([
