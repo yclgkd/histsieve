@@ -60,4 +60,8 @@ export async function clearAlarm(name: string): Promise<void> {
   await chrome.alarms.clear(name);
 }
 
+export async function getAlarm(name: string): Promise<chrome.alarms.Alarm | undefined> {
+  return chrome.alarms.get(name);
+}
+
 export { DEFAULT_SETTINGS, SETTINGS_KEY };

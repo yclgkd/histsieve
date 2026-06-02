@@ -5,6 +5,7 @@ import {
   deleteAllHistory,
   deleteHistoryRange,
   deleteHistoryUrl,
+  getAlarm,
   loadSettings,
   onSettingsChanged,
   saveSettings,
@@ -47,13 +48,13 @@ const executeCleanup = createCleanupExecutor({
 async function bootstrap(): Promise<Settings> {
   const settings = await loadSettings();
   cachedSettings = settings;
-  await syncAlarms(settings, { createAlarm, clearAlarm });
+  await syncAlarms(settings, { createAlarm, clearAlarm, getAlarm });
   return settings;
 }
 
 onSettingsChanged((next) => {
   cachedSettings = next;
-  void syncAlarms(next, { createAlarm, clearAlarm });
+  void syncAlarms(next, { createAlarm, clearAlarm, getAlarm });
 });
 
 chrome.history.onVisited.addListener((item) => {

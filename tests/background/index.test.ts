@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, setCleanupConfig } from "@/core/settings";
+import { hoursToMinutes } from "@/core/time";
 import type { Settings } from "@/core/types";
 
 const ALARM_NAME = "histsieve-cleanup";
@@ -24,6 +25,8 @@ type PlatformMocks = {
   deleteHistoryUrl: ReturnType<typeof vi.fn>;
   createAlarm: ReturnType<typeof vi.fn>;
   clearAlarm: ReturnType<typeof vi.fn>;
+  getAlarm: ReturnType<typeof vi.fn>;
+  onSettingsChanged: ReturnType<typeof vi.fn>;
 };
 
 function installChromeListeners(listeners: BackgroundListeners): void {
@@ -54,18 +57,21 @@ function mockPlatform(settings: Settings): PlatformMocks {
     deleteHistoryUrl: vi.fn(async () => {}),
     createAlarm: vi.fn(async () => {}),
     clearAlarm: vi.fn(async () => {}),
+    getAlarm: vi.fn(async () => undefined),
+    onSettingsChanged: vi.fn(() => vi.fn()),
   };
 
   vi.doMock("@/platform/chrome", () => ({
     loadSettings: mocks.loadSettings,
     saveSettings: mocks.saveSettings,
-    onSettingsChanged: vi.fn(() => vi.fn()),
+    onSettingsChanged: mocks.onSettingsChanged,
     deleteAllHistory: vi.fn(async () => {}),
     deleteHistoryRange: mocks.deleteHistoryRange,
     deleteHistoryUrl: mocks.deleteHistoryUrl,
     searchHistory: vi.fn(async () => []),
     createAlarm: mocks.createAlarm,
     clearAlarm: mocks.clearAlarm,
+    getAlarm: mocks.getAlarm,
   }));
 
   return mocks;
@@ -229,6 +235,52 @@ describe("background entrypoint", () => {
 
     await new Promise((r) => setTimeout(r, 5));
     expect(platform.deleteHistoryUrl).not.toHaveBeenCalled();
+  });
+
+  it("does not reset an existing alarm when settings change but the period is unchanged", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const settings = setCleanupConfig(DEFAULT_SETTINGS, { intervalHours: 24 });
+    const platform = mockPlatform(settings);
+    platform.getAlarm.mockResolvedValue({
+      name: ALARM_NAME,
+      scheduledTime: 0,
+      periodInMinutes: hoursToMinutes(24),
+    });
+
+    await import("@/background/index");
+    await listeners.installed?.({ reason: "install" } as chrome.runtime.InstalledDetails);
+    platform.createAlarm.mockClear();
+
+    const onChanged = platform.onSettingsChanged.mock.calls[0]![0] as (s: Settings) => void;
+    onChanged({ ...settings, keywords: [{ id: "k1", value: "secret", enabled: true }] });
+
+    await new Promise((r) => setTimeout(r, 5));
+    expect(platform.createAlarm).not.toHaveBeenCalled();
+    expect(platform.clearAlarm).not.toHaveBeenCalled();
+  });
+
+  it("replaces the alarm when interval hours actually change", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const settings = setCleanupConfig(DEFAULT_SETTINGS, { intervalHours: 24 });
+    const platform = mockPlatform(settings);
+    platform.getAlarm.mockResolvedValue({
+      name: ALARM_NAME,
+      scheduledTime: 0,
+      periodInMinutes: hoursToMinutes(24),
+    });
+
+    await import("@/background/index");
+    await listeners.installed?.({ reason: "install" } as chrome.runtime.InstalledDetails);
+    platform.createAlarm.mockClear();
+
+    const onChanged = platform.onSettingsChanged.mock.calls[0]![0] as (s: Settings) => void;
+    onChanged(setCleanupConfig(settings, { intervalHours: 6 }));
+
+    await vi.waitFor(() =>
+      expect(platform.createAlarm).toHaveBeenCalledWith(ALARM_NAME, hoursToMinutes(6)),
+    );
   });
 
   it("routes cleanNow messages through the cleanup executor", async () => {

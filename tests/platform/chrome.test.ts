@@ -15,7 +15,7 @@ type ChromeMock = {
     deleteAll: AnyMock;
     search: AnyMock;
   };
-  alarms: { create: AnyMock; clear: AnyMock };
+  alarms: { create: AnyMock; clear: AnyMock; get: AnyMock };
 };
 
 const installChromeMock = (): ChromeMock => {
@@ -31,7 +31,11 @@ const installChromeMock = (): ChromeMock => {
       deleteAll: vi.fn(async () => {}),
       search: vi.fn(async () => []),
     },
-    alarms: { create: vi.fn(async () => {}), clear: vi.fn(async () => {}) },
+    alarms: {
+      create: vi.fn(async () => {}),
+      clear: vi.fn(async () => {}),
+      get: vi.fn(async () => undefined),
+    },
   };
   (globalThis as unknown as { chrome: ChromeMock }).chrome = mock;
   return mock;
@@ -134,5 +138,9 @@ describe("platform/chrome", () => {
     expect(mock.alarms.create).toHaveBeenCalledWith("a", { periodInMinutes: 5 });
     await mod.clearAlarm("a");
     expect(mock.alarms.clear).toHaveBeenCalledWith("a");
+    mock.alarms.get.mockResolvedValueOnce({ name: "a", periodInMinutes: 5, scheduledTime: 0 });
+    const got = await mod.getAlarm("a");
+    expect(mock.alarms.get).toHaveBeenCalledWith("a");
+    expect(got?.periodInMinutes).toBe(5);
   });
 });
