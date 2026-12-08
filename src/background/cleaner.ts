@@ -13,6 +13,7 @@ export type CleanerDeps = {
 export type CleanupResult = {
   cleanedAt: number | null;
   deletedByKeyword: number;
+  failedByKeyword: number;
   // True when the keyword sweep hit MAX_SWEEP_ITEMS and stopped before
   // scanning the whole retained window — i.e. cleanup is incomplete.
   sweepTruncated: boolean;
@@ -30,14 +31,14 @@ const HISTORY_TIME_EPSILON_MS = 0.001;
 
 export async function runCleanup(settings: Settings, deps: CleanerDeps): Promise<CleanupResult> {
   if (!settings.enabled) {
-    return { cleanedAt: null, deletedByKeyword: 0, sweepTruncated: false };
+    return { cleanedAt: null, deletedByKeyword: 0, failedByKeyword: 0, sweepTruncated: false };
   }
 
   const now = deps.now();
 
   if (settings.cleanup.scope === "all") {
     await deps.deleteAll();
-    return { cleanedAt: now, deletedByKeyword: 0, sweepTruncated: false };
+    return { cleanedAt: now, deletedByKeyword: 0, failedByKeyword: 0, sweepTruncated: false };
   }
 
   const cutoff = ageCutoff(now, settings.cleanup.olderThanDays);
@@ -47,12 +48,18 @@ export async function runCleanup(settings: Settings, deps: CleanerDeps): Promise
   const sweep =
     needles.length > 0
       ? await sweepKeywords(deps, needles, cutoff, now)
-      : { deleted: 0, truncated: false };
+      : { deleted: 0, failed: 0, truncated: false };
 
-  return { cleanedAt: now, deletedByKeyword: sweep.deleted, sweepTruncated: sweep.truncated };
+  return {
+    cleanedAt: now,
+    deletedByKeyword: sweep.deleted,
+    failedByKeyword: sweep.failed,
+    sweepTruncated: sweep.truncated,
+  };
 }
 
-type SweepResult = { deleted: number; truncated: boolean };
+type DeleteResult = { deleted: number; failed: number };
+type SweepResult = DeleteResult & { truncated: boolean };
 
 async function sweepKeywords(
   deps: CleanerDeps,
@@ -61,6 +68,7 @@ async function sweepKeywords(
   sweepEnd: number,
 ): Promise<SweepResult> {
   let deleted = 0;
+  let failed = 0;
   let scanned = 0;
   let pageEndTime = sweepEnd;
   let possiblySkippedBoundaryTimestamp = false;
@@ -68,7 +76,7 @@ async function sweepKeywords(
   while (pageEndTime >= sweepStart) {
     if (scanned >= MAX_SWEEP_ITEMS) {
       console.warn("[histsieve] sweep hit MAX_SWEEP_ITEMS cap, stopping early", { scanned });
-      return { deleted, truncated: true };
+      return { deleted, failed, truncated: true };
     }
     const items = await deps.searchHistory({
       text: "",
@@ -85,24 +93,27 @@ async function sweepKeywords(
     }
     scanned += items.length;
 
-    deleted += await deleteUrls(deps, matches);
+    const pageResult = await deleteUrls(deps, matches);
+    deleted += pageResult.deleted;
+    failed += pageResult.failed;
 
     if (items.length < SWEEP_PAGE_SIZE) break;
     possiblySkippedBoundaryTimestamp = true;
     const oldest = oldestVisitTime(items);
-    if (oldest === null) return { deleted, truncated: true };
-    if (oldest <= sweepStart) return { deleted, truncated: true };
-    if (hasVisitTimeTie(items, oldest)) return { deleted, truncated: true };
+    if (oldest === null) return { deleted, failed, truncated: true };
+    if (oldest <= sweepStart) return { deleted, failed, truncated: true };
+    if (hasVisitTimeTie(items, oldest)) return { deleted, failed, truncated: true };
     const nextEndTime = oldest - HISTORY_TIME_EPSILON_MS;
     if (nextEndTime >= pageEndTime) break;
     pageEndTime = nextEndTime;
   }
 
-  return { deleted, truncated: possiblySkippedBoundaryTimestamp };
+  return { deleted, failed, truncated: possiblySkippedBoundaryTimestamp };
 }
 
-async function deleteUrls(deps: CleanerDeps, urls: ReadonlyArray<string>): Promise<number> {
+async function deleteUrls(deps: CleanerDeps, urls: ReadonlyArray<string>): Promise<DeleteResult> {
   let deleted = 0;
+  let failed = 0;
   for (let i = 0; i < urls.length; i += DELETE_CONCURRENCY) {
     const chunk = urls.slice(i, i + DELETE_CONCURRENCY);
     const results = await Promise.allSettled(chunk.map((url) => deps.deleteUrl(url)));
@@ -110,11 +121,12 @@ async function deleteUrls(deps: CleanerDeps, urls: ReadonlyArray<string>): Promi
       if (r.status === "fulfilled") {
         deleted += 1;
       } else {
+        failed += 1;
         console.warn("[histsieve] sweep delete failed", r.reason);
       }
     }
   }
-  return deleted;
+  return { deleted, failed };
 }
 
 function oldestVisitTime(items: ReadonlyArray<chrome.history.HistoryItem>): number | null {

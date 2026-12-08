@@ -12,6 +12,7 @@
   "popupCleaning": { "message": "清理中…" },
   "popupCleanedOk": { "message": "已完成。" },
   "popupCleanedPartial": { "message": "部分清理完成。" },
+  "popupCleanedKeywordFailures": { "message": "部分匹配的历史记录未能删除。" },
   "popupCleanedFail": { "message": "清理失败。" },
   "popupCleanupSettingsChanged": { "message": "清理设置已更改，请确认后重试。" },
   "popupOpenSettings": { "message": "设置" },

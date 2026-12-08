@@ -30,6 +30,7 @@ describe("handleRuntimeMessage", () => {
           ok: true,
           cleanedAt: 123,
           deletedByKeyword: 2,
+          failedByKeyword: 1,
           sweepTruncated: false,
         })),
       },
@@ -42,6 +43,7 @@ describe("handleRuntimeMessage", () => {
         ok: true,
         cleanedAt: 123,
         deletedByKeyword: 2,
+        failedByKeyword: 1,
         sweepTruncated: false,
       }),
     );

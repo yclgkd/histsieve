@@ -24,6 +24,7 @@ const messages: Record<string, string> = {
   popupCleaning: "Cleaning...",
   popupCleanedOk: "Done.",
   popupCleanedPartial: "Partly cleaned.",
+  popupCleanedKeywordFailures: "Some matching history could not be deleted.",
   popupCleanedFail: "Cleanup failed.",
   popupCleanupSettingsChanged: "Cleanup settings changed. Review them and try again.",
   popupNever: "Not yet",
@@ -97,6 +98,31 @@ describe("popup page", () => {
       type: "histsieve.cleanNow",
       expected: { scope: "olderThan", olderThanDays: 30 },
     });
+  });
+
+  it.each([
+    false,
+    true,
+  ])("shows the keyword deletion warning when truncated is %s", async (sweepTruncated) => {
+    setupChrome();
+    setupDom();
+    vi.mocked(chrome.runtime.sendMessage).mockResolvedValueOnce({
+      ok: true,
+      cleanedAt: 123,
+      deletedByKeyword: 1,
+      failedByKeyword: 1,
+      sweepTruncated,
+    });
+    await loadPopup();
+
+    const button = document.querySelector<HTMLButtonElement>("#cleanNow")!;
+    button.click();
+
+    await vi.waitFor(() =>
+      expect(button.textContent).toBe("Some matching history could not be deleted."),
+    );
+    expect(button.classList.contains("error")).toBe(true);
+    expect(button.classList.contains("success")).toBe(false);
   });
 
   it("shows the settings-changed message after the worker rejects the displayed scope", async () => {

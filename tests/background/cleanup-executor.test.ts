@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCleanupExecutor } from "@/background/cleanup-executor";
-import { DEFAULT_SETTINGS, setCleanupConfig } from "@/core/settings";
+import { addKeyword, DEFAULT_SETTINGS, setCleanupConfig } from "@/core/settings";
 import type { Settings } from "@/core/types";
 
 const NOW = 1_700_000_000_000;
@@ -43,12 +43,14 @@ describe("createCleanupExecutor", () => {
       ok: true,
       cleanedAt: NOW,
       deletedByKeyword: 0,
+      failedByKeyword: 0,
       sweepTruncated: false,
     });
     await expect(second).resolves.toEqual({
       ok: true,
       cleanedAt: NOW,
       deletedByKeyword: 0,
+      failedByKeyword: 0,
       sweepTruncated: false,
     });
     expect(deps.saveLastCleanAt).toHaveBeenCalledOnce();
@@ -109,6 +111,28 @@ describe("createCleanupExecutor", () => {
 
     expect(deps.saveLastCleanAt).toHaveBeenCalledWith(NOW);
     expect(deps.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("preserves the last successful cleanup timestamp when a keyword deletion fails", async () => {
+    const settings = addKeyword(
+      setCleanupConfig({ ...DEFAULT_SETTINGS, lastCleanAt: NOW - 1000 }, EXPECTED),
+      "match",
+    );
+    const deps = makeDeps({
+      loadSettings: vi.fn(async () => settings),
+      searchHistory: vi.fn(async () => [
+        { id: "1", url: "https://match.example/", lastVisitTime: NOW },
+      ]),
+      deleteUrl: vi.fn().mockRejectedValue(new Error("delete failed")),
+    });
+    const executeCleanup = createCleanupExecutor(deps);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await executeCleanup(EXPECTED);
+    warn.mockRestore();
+
+    expect(deps.saveLastCleanAt).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: true, deletedByKeyword: 0, failedByKeyword: 1 });
   });
 
   it("updates only lastCleanAt so cleanup completion cannot overwrite concurrent settings writes", async () => {
