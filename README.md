@@ -37,7 +37,7 @@ HistSieve does not request host permissions.
 
 ## Local Development
 
-Requires Node.js 20+ and pnpm 9+. If pnpm is missing, run `corepack enable`.
+Requires Node.js 24 LTS and pnpm 10. If pnpm is missing, run `npm install --global pnpm@10`.
 
 ```bash
 pnpm install
