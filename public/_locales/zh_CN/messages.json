@@ -1,5 +1,5 @@
 {
-  "extName": { "message": "HistSieve 历史筛除" },
+  "extName": { "message": "HistSieve – 按关键词清理浏览记录" },
   "extDesc": {
     "message": "按关键词实时清除浏览器历史；可定时或在浏览器启动时自动清理。"
   },
