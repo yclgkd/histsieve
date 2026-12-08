@@ -12,6 +12,7 @@
   "popupCleaning": { "message": "Cleaning…" },
   "popupCleanedOk": { "message": "Done." },
   "popupCleanedPartial": { "message": "Partly cleaned." },
+  "popupCleanedKeywordFailures": { "message": "Some matching history could not be deleted." },
   "popupCleanedFail": { "message": "Cleanup failed." },
   "popupCleanupSettingsChanged": {
     "message": "Cleanup settings changed. Review them and try again."

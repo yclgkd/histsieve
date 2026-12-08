@@ -27,7 +27,7 @@ export function createCleanupExecutor(
   const executeOnce = async (settings: Settings): Promise<CleanupExecutionResult> => {
     const result = await runCleanup(settings, deps);
     if (result.cleanedAt === null) return { ok: false, error: "cleanup_disabled" };
-    await deps.saveLastCleanAt(result.cleanedAt);
+    if (result.failedByKeyword === 0) await deps.saveLastCleanAt(result.cleanedAt);
     return { ok: true, ...result };
   };
 

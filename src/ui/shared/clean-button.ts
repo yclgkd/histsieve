@@ -20,6 +20,7 @@ export type CleanButtonHandle = {
 type CleanButtonResult = {
   ok: boolean;
   truncated?: boolean;
+  failedByKeyword?: number;
   error?: Extract<CleanNowResponse, { ok: false }>["error"];
 };
 
@@ -35,7 +36,13 @@ export type CleanButtonOptions = {
 export async function requestCleanup(expected: CleanupParameters): Promise<CleanButtonResult> {
   const request: CleanNowRequest = { type: "histsieve.cleanNow", expected };
   const response: CleanNowResponse | undefined = await chrome.runtime.sendMessage(request);
-  if (response?.ok) return { ok: true, truncated: response.sweepTruncated };
+  if (response?.ok) {
+    return {
+      ok: true,
+      truncated: response.sweepTruncated,
+      failedByKeyword: response.failedByKeyword,
+    };
+  }
   return { ok: false, error: response?.error };
 }
 
@@ -129,8 +136,12 @@ export function attachCleanButton(opts: CleanButtonOptions): CleanButtonHandle {
       inFlight = false;
       button.disabled = !getSettings().enabled;
       if (response.ok) {
-        const text = response.truncated ? t("popupCleanedPartial") : t("popupCleanedOk");
-        showOutcome("success", text, successRevertMs);
+        if ((response.failedByKeyword ?? 0) > 0) {
+          showOutcome("error", t("popupCleanedKeywordFailures"), failureRevertMs);
+        } else {
+          const text = response.truncated ? t("popupCleanedPartial") : t("popupCleanedOk");
+          showOutcome("success", text, successRevertMs);
+        }
       } else {
         showFailure(response.error);
       }

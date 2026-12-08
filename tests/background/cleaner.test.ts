@@ -236,26 +236,31 @@ describe("runCleanup — disabled", () => {
 });
 
 describe("runCleanup — error tolerance", () => {
-  it("continues sweep even if some deletes fail", async () => {
+  it("counts failed URLs separately and continues across delete batches", async () => {
     const s = addKeyword(
       setCleanupConfig(DEFAULT_SETTINGS, { scope: "olderThan", olderThanDays: 7 }),
       "youtube",
     );
-    let calls = 0;
+    const items = Array.from({ length: 110 }, (_, i) => ({
+      url: `https://youtube.com/${i}`,
+      id: `match-${i}`,
+      lastVisitTime: NOW - i,
+    }));
     const deps = makeDeps({
-      searchHistory: vi.fn(async () => [
-        { url: "https://youtube.com/a", title: "", id: "1", lastVisitTime: NOW },
-        { url: "https://youtube.com/b", title: "", id: "2", lastVisitTime: NOW },
-      ]),
-      deleteUrl: vi.fn(async () => {
-        calls += 1;
-        if (calls === 1) throw new Error("boom");
+      searchHistory: vi.fn(async () => items),
+      deleteUrl: vi.fn(async (url: string) => {
+        if (url === "https://youtube.com/0" || url === "https://youtube.com/55") {
+          throw new Error("boom");
+        }
       }),
     });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const result = await runCleanup(s, deps);
+    warn.mockRestore();
 
-    expect(deps.deleteUrl).toHaveBeenCalledTimes(2);
-    expect(result.deletedByKeyword).toBe(1);
+    expect(deps.deleteUrl).toHaveBeenCalledTimes(110);
+    expect(result.deletedByKeyword).toBe(108);
+    expect(result.failedByKeyword).toBe(2);
     expect(result.sweepTruncated).toBe(false);
   });
 });
