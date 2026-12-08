@@ -136,17 +136,14 @@ describe("platform/chrome", () => {
       area: string,
     ) => void;
 
-    mock.storage.local.get.mockResolvedValueOnce({
-      "histsieve.settings.v1": { enabled: false },
-      "histsieve.lastCleanAt.v1": 99,
-    });
     listener({ "histsieve.settings.v1": { newValue: { enabled: false } } }, "local");
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce());
+    expect(handler).toHaveBeenCalledOnce();
     expect(handler.mock.calls[0]![0].enabled).toBe(false);
-    expect(handler.mock.calls[0]![0].lastCleanAt).toBe(99);
+    expect(handler.mock.calls[0]![0].lastCleanAt).toBeNull();
+    expect(mock.storage.local.get).not.toHaveBeenCalled();
   });
 
-  it("onSettingsChanged fires when only lastCleanAt changes", async () => {
+  it("onSettingsChanged ignores writes to the independent cleanup timestamp", async () => {
     const mod = await import("@/platform/chrome");
     const handler = vi.fn();
     mod.onSettingsChanged(handler);
@@ -155,14 +152,10 @@ describe("platform/chrome", () => {
       area: string,
     ) => void;
 
-    mock.storage.local.get.mockResolvedValueOnce({
-      "histsieve.settings.v1": { enabled: true },
-      "histsieve.lastCleanAt.v1": 456,
-    });
     listener({ "histsieve.lastCleanAt.v1": { newValue: 456 } }, "local");
 
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce());
-    expect(handler.mock.calls[0]![0].lastCleanAt).toBe(456);
+    expect(mock.storage.local.get).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("onSettingsChanged ignores other areas and keys", async () => {

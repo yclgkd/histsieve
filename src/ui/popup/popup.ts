@@ -1,5 +1,5 @@
 import type { Settings } from "@/core/types";
-import { loadSettings, onSettingsChanged, saveSettings } from "@/platform/chrome";
+import { observeSettings, saveSettings } from "@/platform/chrome";
 import {
   attachCleanButton,
   type CleanButtonHandle,
@@ -21,34 +21,42 @@ function render(): void {
   $<HTMLSpanElement>("#kwCount").textContent = String(
     settings.keywords.filter((k) => k.enabled).length,
   );
-  $<HTMLSpanElement>("#lastClean").textContent = formatTimestamp(
-    settings.lastCleanAt,
-    getUILocale(),
-    t("popupNever"),
-  );
 }
 
 async function init(): Promise<void> {
   applyI18n();
-  settings = await loadSettings();
-  render();
+  let cleanBtn: CleanButtonHandle | undefined;
+  await observeSettings(
+    (next) => {
+      settings = next;
+      render();
+      cleanBtn?.refresh();
+    },
+    (lastCleanAt) => {
+      $<HTMLSpanElement>("#lastClean").textContent = formatTimestamp(
+        lastCleanAt,
+        getUILocale(),
+        t("popupNever"),
+      );
+    },
+  );
 
   $<HTMLInputElement>("#enabled").addEventListener("change", async (e) => {
     const previous = settings;
     settings = { ...settings, enabled: (e.target as HTMLInputElement).checked };
     render();
-    cleanBtn.refresh();
+    cleanBtn?.refresh();
     try {
       await saveSettings(settings);
     } catch (err) {
       console.warn("[histsieve] save settings failed", err);
       settings = previous;
       render();
-      cleanBtn.refresh();
+      cleanBtn?.refresh();
     }
   });
 
-  const cleanBtn: CleanButtonHandle = attachCleanButton({
+  cleanBtn = attachCleanButton({
     button: $<HTMLButtonElement>("#cleanNow"),
     getSettings: () => settings,
     runCleanup: requestCleanup,
@@ -56,12 +64,6 @@ async function init(): Promise<void> {
 
   $<HTMLButtonElement>("#openOptions").addEventListener("click", () => {
     chrome.runtime.openOptionsPage();
-  });
-
-  onSettingsChanged((next) => {
-    settings = next;
-    render();
-    cleanBtn.refresh();
   });
 }
 

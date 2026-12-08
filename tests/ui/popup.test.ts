@@ -2,6 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "@/core/types";
+import { LAST_CLEAN_AT_KEY, SETTINGS_KEY } from "@/platform/chrome";
+import { mockSettingsStorage } from "./settings-storage";
 
 const settings: Settings = {
   enabled: true,
@@ -52,37 +54,68 @@ function setupChrome(sendMessage = vi.fn(async () => ({ ok: true, sweepTruncated
   };
 }
 
-async function loadPopup(initial: Settings = settings): Promise<{
-  emitStorageChange: (next: Settings) => void;
-  saveSettings: ReturnType<typeof vi.fn>;
-}> {
-  let onChange: ((settings: Settings) => void) | null = null;
-  const saveSettings = vi.fn(async () => {});
-  vi.doMock("@/platform/chrome", () => ({
-    loadSettings: vi.fn(async () => initial),
-    saveSettings,
-    onSettingsChanged: vi.fn((handler: (next: Settings) => void) => {
-      onChange = handler;
-      return vi.fn();
-    }),
-  }));
+async function loadPopup(initial: Settings = settings, initialTimestamp?: number) {
+  const storage = await mockSettingsStorage(initial, initialTimestamp);
   await import("@/ui/popup/popup");
   await vi.waitFor(() => expect(document.querySelector("#kwCount")!.textContent).toBe("1"));
-  return {
-    emitStorageChange: (next: Settings) => onChange?.(next),
-    saveSettings,
-  };
+  return storage;
 }
 
 afterEach(() => {
   vi.resetModules();
   vi.restoreAllMocks();
-  vi.doUnmock("@/platform/chrome");
   document.body.innerHTML = "";
   delete (globalThis as unknown as { chrome?: unknown }).chrome;
 });
 
 describe("popup page", () => {
+  it("keeps settings and timestamp notifications received during the initial read", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await mockSettingsStorage(settings);
+    let finishRead!: (value: Record<string, unknown>) => void;
+    storage.get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRead = resolve;
+        }),
+    );
+    await import("@/ui/popup/popup");
+    storage.publish({
+      [SETTINGS_KEY]: { ...settings, enabled: false, lastCleanAt: 1000 },
+      [LAST_CLEAN_AT_KEY]: 2000,
+    });
+    storage.publish({ [LAST_CLEAN_AT_KEY]: 3000 });
+    finishRead({ [SETTINGS_KEY]: settings, [LAST_CLEAN_AT_KEY]: 500 });
+    await vi.waitFor(() =>
+      expect(document.querySelector("#lastClean")!.textContent).toBe(
+        new Date(3000).toLocaleString("en-US"),
+      ),
+    );
+    expect(document.querySelector<HTMLInputElement>("#enabled")!.checked).toBe(false);
+    expect(storage.get).toHaveBeenCalledOnce();
+  });
+
+  it("updates timestamp and config from successive changes without rereading storage", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadPopup({ ...settings, lastCleanAt: 1000 }, 2000);
+    const lastClean = document.querySelector("#lastClean")!;
+    expect(lastClean.textContent).toBe(new Date(2000).toLocaleString("en-US"));
+    storage.get.mockClear();
+    storage.publish({ [LAST_CLEAN_AT_KEY]: 3000 });
+    storage.publish({ [SETTINGS_KEY]: { ...settings, lastCleanAt: 4000, enabled: false } });
+    await vi.waitFor(() =>
+      expect(lastClean.textContent).toBe(new Date(3000).toLocaleString("en-US")),
+    );
+    expect(document.querySelector<HTMLInputElement>("#enabled")!.checked).toBe(false);
+    storage.publish({ [LAST_CLEAN_AT_KEY]: "invalid" });
+    await vi.waitFor(() =>
+      expect(lastClean.textContent).toBe(new Date(4000).toLocaleString("en-US")),
+    );
+    expect(storage.get).not.toHaveBeenCalled();
+  });
+
   it("passes truncated cleanup responses through to the clean button", async () => {
     const sendMessage = vi.fn(async () => ({ ok: true, sweepTruncated: true }));
     setupChrome(sendMessage);
@@ -199,7 +232,9 @@ describe("popup page", () => {
 
     emitStorageChange({ ...settings, enabled: false, keywords: [] });
 
-    expect(document.querySelector<HTMLInputElement>("#enabled")!.checked).toBe(false);
+    await vi.waitFor(() =>
+      expect(document.querySelector<HTMLInputElement>("#enabled")!.checked).toBe(false),
+    );
     expect(document.querySelector("#kwCount")!.textContent).toBe("0");
   });
 });

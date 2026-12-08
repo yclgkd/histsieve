@@ -20,6 +20,7 @@ import { ALARM_NAME, syncAlarms } from "./scheduler";
 
 let cachedSettings: Settings | null = null;
 let inFlightLoad: Promise<Settings> | null = null;
+let settingsRevision = 0;
 
 function logAsync(label: string, promise: Promise<unknown>): void {
   void promise.catch((err) => {
@@ -53,13 +54,17 @@ const executeCleanup = createCleanupExecutor({
 });
 
 async function bootstrap(): Promise<Settings> {
-  const settings = await loadSettings();
+  const revision = settingsRevision;
+  const loaded = await loadSettings();
+  // An intervening storage event supersedes the read; a visit warming the cache does not.
+  const settings = revision === settingsRevision ? loaded : (cachedSettings ?? loaded);
   cachedSettings = settings;
   await syncAlarms(settings, { createAlarm, clearAlarm, getAlarm });
   return settings;
 }
 
 onSettingsChanged((next) => {
+  settingsRevision++;
   cachedSettings = next;
   logAsync(
     "[histsieve] alarm sync failed",

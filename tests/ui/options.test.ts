@@ -2,6 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "@/core/types";
+import { LAST_CLEAN_AT_KEY } from "@/platform/chrome";
+import { mockSettingsStorage } from "./settings-storage";
 
 const messages: Record<string, string> = {
   btnCleanAll: "Delete all browser history",
@@ -89,34 +91,15 @@ function setupDom(): void {
   `;
 }
 
-async function loadOptions(initial: Settings): Promise<{
-  emitStorageChange: (next: Settings) => void;
-  saveSettings: ReturnType<typeof vi.fn>;
-}> {
-  let onChange: ((settings: Settings) => void) | null = null;
-  const saveSettings = vi.fn(async (next: Settings) => {
-    onChange?.(next);
-  });
-
-  vi.doMock("@/platform/chrome", () => ({
-    loadSettings: vi.fn(async () => initial),
-    saveSettings,
-    onSettingsChanged: vi.fn((handler: (settings: Settings) => void) => {
-      onChange = handler;
-      return vi.fn();
-    }),
-  }));
-
+async function loadOptions(initial: Settings, initialTimestamp?: number) {
+  const storage = await mockSettingsStorage(initial, initialTimestamp);
   await import("@/ui/options/options");
   await vi.waitFor(() =>
     expect(document.querySelector("#activeKwCount")!.textContent).toBe(
       String(initial.keywords.filter((keyword) => keyword.enabled).length),
     ),
   );
-  return {
-    emitStorageChange: (next: Settings) => onChange?.(next),
-    saveSettings,
-  };
+  return storage;
 }
 
 afterEach(() => {
@@ -124,7 +107,6 @@ afterEach(() => {
   vi.resetModules();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  vi.doUnmock("@/platform/chrome");
   document.body.innerHTML = "";
   delete (globalThis as unknown as { chrome?: unknown }).chrome;
 });
@@ -175,6 +157,63 @@ function startEditAt(index = 0): HTMLInputElement {
 }
 
 describe("options page", () => {
+  it("keeps an active edit intact while the cleanup timestamp changes", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), lastCleanAt: 1000 }, 2000);
+    const editor = startEditAt();
+    editor.value = "unfinished edit";
+    editor.setSelectionRange(2, 6);
+    storage.get.mockClear();
+    storage.publish({ [LAST_CLEAN_AT_KEY]: 3000 });
+    await vi.waitFor(() =>
+      expect(document.querySelector("#lastClean")!.textContent).toBe(
+        new Date(3000).toLocaleString("en-US"),
+      ),
+    );
+    expect(storage.get).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(editor);
+    expect([editor.value, editor.selectionStart, editor.selectionEnd]).toEqual([
+      "unfinished edit",
+      2,
+      6,
+    ]);
+    storage.publish({ [LAST_CLEAN_AT_KEY]: undefined });
+    expect(document.querySelector("#lastClean")!.textContent).toBe(
+      new Date(1000).toLocaleString("en-US"),
+    );
+    expect(storage.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("keeps the latest timestamp when a pending settings write finishes", async () => {
+    setupChrome();
+    setupDom();
+    const initial = { ...baseSettings(), lastCleanAt: 1000 };
+    const storage = await loadOptions(initial, 2000);
+    let finishSave!: () => void;
+    storage.saveSettings.mockImplementationOnce(async (next) => {
+      await new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+      storage.emitStorageChange(next);
+    });
+    document.querySelector<HTMLInputElement>("#enabled")!.click();
+    storage.publish({ [LAST_CLEAN_AT_KEY]: 3000 });
+    finishSave();
+    await vi.waitFor(() =>
+      expect(document.querySelector("#saveStatusText")!.textContent).toBe("Saved"),
+    );
+    expect(document.querySelector("#lastClean")!.textContent).toBe(
+      new Date(3000).toLocaleString("en-US"),
+    );
+    storage.publish({ [LAST_CLEAN_AT_KEY]: undefined });
+    await vi.waitFor(() =>
+      expect(document.querySelector("#lastClean")!.textContent).toBe(
+        new Date(1000).toLocaleString("en-US"),
+      ),
+    );
+  });
+
   it("rerenders immediately after deleting a keyword saved by this page", async () => {
     setupChrome();
     setupDom();
@@ -323,7 +362,7 @@ describe("options page", () => {
     checkbox.click();
 
     await vi.waitFor(() =>
-      expect(saveSettings.mock.calls.at(-1)![0].keywords[0].enabled).toBe(false),
+      expect(saveSettings.mock.calls.at(-1)![0].keywords[0]!.enabled).toBe(false),
     );
   });
 
@@ -338,10 +377,11 @@ describe("options page", () => {
 
     clickAfterPotentialInputBlur(checkbox, input);
 
-    await vi.waitFor(() => expect(saveSettings).toHaveBeenCalled());
     // After commit, the input was swapped for a value button locally.
-    const valueBtn = rowAt(0).querySelector<HTMLButtonElement>(".keyword-value")!;
-    expect(valueBtn.textContent).toBe("draft.example");
+    await vi.waitFor(() =>
+      expect(rowAt(0).querySelector(".keyword-value")?.textContent).toBe("draft.example"),
+    );
+    expect(saveSettings).toHaveBeenCalled();
     // Row is still disclosed (switch + value-button + delete still present).
     expect(rowAt(0).querySelector("input[type='checkbox']")).not.toBeNull();
     expect(rowAt(0).querySelector("button.danger")).not.toBeNull();
@@ -356,13 +396,13 @@ describe("options page", () => {
     let checkbox = rowAt(0).querySelector<HTMLInputElement>("input[type='checkbox']")!;
     checkbox.click();
     await vi.waitFor(() =>
-      expect(saveSettings.mock.calls.at(-1)![0].keywords[0].enabled).toBe(false),
+      expect(saveSettings.mock.calls.at(-1)![0].keywords[0]!.enabled).toBe(false),
     );
 
     checkbox = rowAt(0).querySelector<HTMLInputElement>("input[type='checkbox']")!;
     checkbox.click();
     await vi.waitFor(() =>
-      expect(saveSettings.mock.calls.at(-1)![0].keywords[0].enabled).toBe(true),
+      expect(saveSettings.mock.calls.at(-1)![0].keywords[0]!.enabled).toBe(true),
     );
 
     // Row remains disclosed after both toggles.
@@ -411,7 +451,7 @@ describe("options page", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     await vi.waitFor(() =>
-      expect(saveSettings.mock.calls.at(-1)![0].keywords[0].value).toBe("yt.example"),
+      expect(saveSettings.mock.calls.at(-1)![0].keywords[0]!.value).toBe("yt.example"),
     );
     // Edit ends but the row stays disclosed (value button shows the new value).
     await vi.waitFor(() =>
@@ -493,7 +533,7 @@ describe("options page", () => {
     window.dispatchEvent(new Event("blur"));
 
     await vi.waitFor(() =>
-      expect(saveSettings.mock.calls.at(-1)![0].keywords[0].value).toBe("yt.example"),
+      expect(saveSettings.mock.calls.at(-1)![0].keywords[0]!.value).toBe("yt.example"),
     );
     await vi.waitFor(() =>
       expect(rowAt(0).querySelector<HTMLButtonElement>(".keyword-value")!.textContent).toBe(
@@ -513,7 +553,7 @@ describe("options page", () => {
     window.dispatchEvent(new Event("blur"));
 
     await vi.waitFor(() =>
-      expect(saveSettings.mock.calls.at(-1)![0].keywords[0].value).toBe("yt.example"),
+      expect(saveSettings.mock.calls.at(-1)![0].keywords[0]!.value).toBe("yt.example"),
     );
     await vi.waitFor(() =>
       expect(rowAt(0).querySelector<HTMLButtonElement>(".keyword-value")!.textContent).toBe(
@@ -581,7 +621,7 @@ describe("options page", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     await vi.waitFor(() =>
-      expect(saveSettings.mock.calls.at(-1)![0].keywords[0].value).toBe("gitlab.com"),
+      expect(saveSettings.mock.calls.at(-1)![0].keywords[0]!.value).toBe("gitlab.com"),
     );
   });
 

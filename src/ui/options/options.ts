@@ -11,7 +11,7 @@ import {
   updateKeywordValue,
 } from "@/core/settings";
 import type { CleanupScope, Keyword, Settings } from "@/core/types";
-import { loadSettings, onSettingsChanged, saveSettings } from "@/platform/chrome";
+import { observeSettings, saveSettings } from "@/platform/chrome";
 import {
   attachCleanButton,
   type CleanButtonHandle,
@@ -421,8 +421,6 @@ function renderCleanup(): void {
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="scope"]')) {
     radio.checked = radio.value === settings.cleanup.scope;
   }
-
-  els.lastClean.textContent = formatTimestamp(settings.lastCleanAt, getUILocale(), t("popupNever"));
 }
 
 function wireCleanupInputs(): void {
@@ -616,10 +614,18 @@ async function init(): Promise<void> {
   applyI18n();
   els = cacheEls();
   $<HTMLElement>("#appVersion").textContent = `v${pkg.version}`;
-  settings = await loadSettings();
-  lastWrittenJson = JSON.stringify(settings);
-  renderCleanup();
-  renderKeywords();
+  await observeSettings(
+    (next) => {
+      const nextJson = JSON.stringify(next);
+      settings = next;
+      if (nextJson === lastWrittenJson) return;
+      lastWrittenJson = nextJson;
+      renderAll();
+    },
+    (lastCleanAt) => {
+      els.lastClean.textContent = formatTimestamp(lastCleanAt, getUILocale(), t("popupNever"));
+    },
+  );
   wireCleanupInputs();
   wireKeywordForm();
   wireImportExport();
@@ -651,14 +657,6 @@ async function init(): Promise<void> {
     button: $<HTMLButtonElement>("#cleanNow"),
     getSettings: () => settings,
     runCleanup: requestCleanup,
-  });
-
-  onSettingsChanged((next) => {
-    const nextJson = JSON.stringify(next);
-    settings = next;
-    if (nextJson === lastWrittenJson) return;
-    lastWrittenJson = nextJson;
-    renderAll();
   });
 }
 
