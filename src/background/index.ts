@@ -7,8 +7,10 @@ import {
   deleteHistoryUrl,
   getAlarm,
   loadSettings,
+  loadSweepProgress,
   onSettingsChanged,
   saveLastCleanAt,
+  saveSweepProgress,
   searchHistory,
 } from "@/platform/chrome";
 import { createCleanupExecutor } from "./cleanup-executor";
@@ -41,6 +43,8 @@ async function getSettings(): Promise<Settings> {
 const executeCleanup = createCleanupExecutor({
   loadSettings,
   saveLastCleanAt,
+  loadSweepProgress,
+  saveSweepProgress,
   deleteAll: deleteAllHistory,
   deleteRange: deleteHistoryRange,
   deleteUrl: deleteHistoryUrl,

@@ -1,6 +1,8 @@
+import type { SweepProgress } from "@/background/keyword-sweep";
 import { DEFAULT_SETTINGS, validateSettings } from "@/core/settings";
 import type { Settings } from "@/core/types";
 
+const SWEEP_PROGRESS_KEY = "histsieve.sweepProgress.v1";
 const SETTINGS_KEY = "histsieve.settings.v1";
 const LAST_CLEAN_AT_KEY = "histsieve.lastCleanAt.v1";
 
@@ -24,6 +26,16 @@ export async function loadSettings(): Promise<Settings> {
 
 export async function saveSettings(settings: Settings): Promise<void> {
   await storage().set({ [SETTINGS_KEY]: settings });
+}
+
+export async function loadSweepProgress(): Promise<unknown> {
+  const result = await chrome.storage.local.get(SWEEP_PROGRESS_KEY);
+  return result[SWEEP_PROGRESS_KEY];
+}
+
+export async function saveSweepProgress(progress: SweepProgress | null): Promise<void> {
+  if (progress === null) await chrome.storage.local.remove(SWEEP_PROGRESS_KEY);
+  else await chrome.storage.local.set({ [SWEEP_PROGRESS_KEY]: progress });
 }
 
 export async function saveLastCleanAt(ts: number): Promise<void> {
