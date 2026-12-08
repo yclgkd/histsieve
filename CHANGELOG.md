@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2 - 2026-12-08
+
+- Verify the confirmed cleanup scope against saved settings before deleting history.
+- Report when matching history entries could not be deleted.
+- Resume large keyword sweeps after reaching the scan limit or restarting the background worker.
+- Reuse compiled keyword rules and update the cleanup timestamp without rebuilding the keyword list.
+- Use descriptive English and Simplified Chinese extension names.
+- Update the development toolchain and release workflow to Node.js 24 LTS.
+
 ## 0.2.1 - 2026-06-02
 
 - Disable automatic cleanup by default for safer first-run behavior.

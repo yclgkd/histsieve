@@ -1,5 +1,5 @@
 {
-  "extName": { "message": "HistSieve" },
+  "extName": { "message": "HistSieve – History Cleaner by Keyword" },
   "extDesc": {
     "message": "Clean Chrome history by keyword in real time, on a schedule, or at browser startup."
   },
