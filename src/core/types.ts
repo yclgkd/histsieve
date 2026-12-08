@@ -6,6 +6,8 @@ export type Keyword = {
 
 export type CleanupScope = "all" | "olderThan";
 
+export type CleanupParameters = { scope: "all" } | { scope: "olderThan"; olderThanDays: number };
+
 export type CleanupConfig = {
   intervalEnabled: boolean;
   intervalHours: number;

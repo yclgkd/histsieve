@@ -9,7 +9,6 @@ import {
   loadSettings,
   onSettingsChanged,
   saveLastCleanAt,
-  saveSettings,
   searchHistory,
 } from "@/platform/chrome";
 import { createCleanupExecutor } from "./cleanup-executor";
@@ -39,19 +38,9 @@ async function getSettings(): Promise<Settings> {
   return loaded;
 }
 
-async function reloadSettings(): Promise<Settings> {
-  const settings = await loadSettings();
-  cachedSettings = settings;
-  return settings;
-}
-
 const executeCleanup = createCleanupExecutor({
-  getSettings,
-  saveSettings,
+  loadSettings,
   saveLastCleanAt,
-  setCachedSettings: (settings) => {
-    cachedSettings = settings;
-  },
   deleteAll: deleteAllHistory,
   deleteRange: deleteHistoryRange,
   deleteUrl: deleteHistoryUrl,
@@ -115,16 +104,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 chrome.runtime.onStartup.addListener(async () => {
   const settings = await bootstrap();
   if (settings.cleanup.onStartup) {
-    await executeCleanup();
+    await executeCleanup("startup");
   }
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== ALARM_NAME) return;
   try {
-    const settings = await reloadSettings();
-    if (!settings.enabled || !settings.cleanup.intervalEnabled) return;
-    await executeCleanup();
+    await executeCleanup("interval");
   } catch (err) {
     console.warn("[histsieve] scheduled cleanup failed", err);
   }

@@ -1,4 +1,6 @@
-import type { Settings } from "@/core/types";
+import type { CleanNowRequest, CleanNowResponse } from "@/background/messages";
+import { getCleanupParameters, matchesCleanupParameters } from "@/core/settings";
+import type { CleanupParameters, Settings } from "@/core/types";
 import { t } from "./i18n";
 
 export function getCleanButtonText(settings: Settings): string {
@@ -15,14 +17,27 @@ export type CleanButtonHandle = {
   refresh: () => void;
 };
 
+type CleanButtonResult = {
+  ok: boolean;
+  truncated?: boolean;
+  error?: Extract<CleanNowResponse, { ok: false }>["error"];
+};
+
 export type CleanButtonOptions = {
   button: HTMLButtonElement;
   getSettings: () => Settings;
-  runCleanup: () => Promise<{ ok: boolean; truncated?: boolean }>;
+  runCleanup: (expected: CleanupParameters) => Promise<CleanButtonResult>;
   confirmTimeoutMs?: number;
   successRevertMs?: number;
   failureRevertMs?: number;
 };
+
+export async function requestCleanup(expected: CleanupParameters): Promise<CleanButtonResult> {
+  const request: CleanNowRequest = { type: "histsieve.cleanNow", expected };
+  const response: CleanNowResponse | undefined = await chrome.runtime.sendMessage(request);
+  if (response?.ok) return { ok: true, truncated: response.sweepTruncated };
+  return { ok: false, error: response?.error };
+}
 
 const DEFAULT_CONFIRM_TIMEOUT_MS = 4000;
 const DEFAULT_SUCCESS_REVERT_MS = 1200;
@@ -40,6 +55,7 @@ export function attachCleanButton(opts: CleanButtonOptions): CleanButtonHandle {
   let confirmTimer: number | null = null;
   let revertTimer: number | null = null;
   let inFlight = false;
+  let displayedParameters: CleanupParameters | null = null;
 
   const clearStateClasses = (): void => {
     for (const cls of STATE_CLASSES) button.classList.remove(cls);
@@ -69,6 +85,7 @@ export function attachCleanButton(opts: CleanButtonOptions): CleanButtonHandle {
     }
     clearStateClasses();
     button.textContent = getCleanButtonText(s);
+    displayedParameters = s.enabled ? getCleanupParameters(s.cleanup) : null;
     button.disabled = !s.enabled;
     button.classList.toggle("danger", s.enabled && s.cleanup.scope === "all");
   };
@@ -94,43 +111,61 @@ export function attachCleanButton(opts: CleanButtonOptions): CleanButtonHandle {
     }, revertMs);
   };
 
-  const runAndReport = async (): Promise<void> => {
+  const showFailure = (error?: CleanButtonResult["error"]): void => {
+    const key =
+      error === "cleanup_settings_changed" ? "popupCleanupSettingsChanged" : "popupCleanedFail";
+    showOutcome("error", t(key), failureRevertMs);
+  };
+
+  const runAndReport = async (expected: CleanupParameters): Promise<void> => {
     cancelConfirm();
-    cancelRevert();
     inFlight = true;
     button.disabled = true;
     clearStateClasses();
     button.classList.add("busy");
     button.textContent = t("popupCleaning");
     try {
-      const response = await runCleanup();
+      const response = await runCleanup(expected);
       inFlight = false;
-      button.disabled = false;
+      button.disabled = !getSettings().enabled;
       if (response.ok) {
         const text = response.truncated ? t("popupCleanedPartial") : t("popupCleanedOk");
         showOutcome("success", text, successRevertMs);
       } else {
-        showOutcome("error", t("popupCleanedFail"), failureRevertMs);
+        showFailure(response.error);
       }
     } catch {
       inFlight = false;
-      button.disabled = false;
-      showOutcome("error", t("popupCleanedFail"), failureRevertMs);
+      button.disabled = !getSettings().enabled;
+      showFailure();
     }
   };
 
   button.addEventListener("click", async () => {
     if (inFlight) return;
+    if (revertTimer !== null) {
+      cancelRevert();
+      refresh();
+      return;
+    }
     const s = getSettings();
     if (!s.enabled) {
       refresh();
       return;
     }
-    if (s.cleanup.scope === "all" && !confirming) {
+    if (
+      !displayedParameters ||
+      !matchesCleanupParameters(getCleanupParameters(s.cleanup), displayedParameters)
+    ) {
+      cancelConfirm();
+      showFailure("cleanup_settings_changed");
+      return;
+    }
+    if (displayedParameters.scope === "all" && !confirming) {
       enterConfirmState();
       return;
     }
-    await runAndReport();
+    await runAndReport(displayedParameters);
   });
 
   refresh();

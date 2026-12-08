@@ -25,6 +25,7 @@ const messages: Record<string, string> = {
   popupCleanedOk: "Done.",
   popupCleanedPartial: "Partly cleaned.",
   popupCleanedFail: "Cleanup failed.",
+  popupCleanupSettingsChanged: "Cleanup settings changed. Review them and try again.",
   popupNever: "Not yet",
 };
 
@@ -92,7 +93,28 @@ describe("popup page", () => {
     await vi.waitFor(() =>
       expect(document.querySelector("#cleanNow")!.textContent).toBe("Partly cleaned."),
     );
-    expect(sendMessage).toHaveBeenCalledWith({ type: "histsieve.cleanNow" });
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: "histsieve.cleanNow",
+      expected: { scope: "olderThan", olderThanDays: 30 },
+    });
+  });
+
+  it("shows the settings-changed message after the worker rejects the displayed scope", async () => {
+    setupChrome();
+    setupDom();
+    vi.mocked(chrome.runtime.sendMessage).mockResolvedValueOnce({
+      ok: false,
+      error: "cleanup_settings_changed",
+    });
+    await loadPopup();
+
+    const button = document.querySelector<HTMLButtonElement>("#cleanNow")!;
+    button.click();
+
+    await vi.waitFor(() =>
+      expect(button.textContent).toBe("Cleanup settings changed. Review them and try again."),
+    );
+    expect(button.classList.contains("error")).toBe(true);
   });
 
   it("saves enable toggle changes", async () => {

@@ -327,4 +327,20 @@ describe("attachCleanButton", () => {
     handle.refresh();
     expect(button.textContent).toBe("Done.");
   });
+
+  it("reveals the current scope before accepting another cleanup after an outcome", async () => {
+    const button = setupDom();
+    let settings = DEFAULT_SETTINGS;
+    const runCleanup = vi.fn(async () => ({ ok: true }));
+    const handle = attachCleanButton({ button, getSettings: () => settings, runCleanup });
+    button.click();
+    await vi.waitFor(() => expect(button.textContent).toBe("Done."));
+
+    settings = setCleanupConfig(settings, { olderThanDays: 7 });
+    handle.refresh();
+    button.click();
+
+    expect(runCleanup).toHaveBeenCalledOnce();
+    expect(button.textContent).toBe("Delete history older than 7 days");
+  });
 });

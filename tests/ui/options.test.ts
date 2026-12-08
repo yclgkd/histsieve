@@ -12,6 +12,7 @@ const messages: Record<string, string> = {
   popupCleanedOk: "Done.",
   popupCleanedPartial: "Partly cleaned.",
   popupCleanedFail: "Cleanup failed.",
+  popupCleanupSettingsChanged: "Cleanup settings changed. Review them and try again.",
   popupNever: "Not yet",
   statusSaved: "Saved",
   statusSaveFailed: "Save failed.",
@@ -661,6 +662,48 @@ describe("options page", () => {
 
     await vi.waitFor(() => expect(intervalHours.value).toBe("1"));
     expect(saveSettings.mock.calls[0]![0].cleanup.intervalHours).toBe(1);
+  });
+
+  it("sends the all-history scope only after the user confirms it", async () => {
+    setupChrome();
+    setupDom();
+    const initial = baseSettings();
+    await loadOptions({ ...initial, cleanup: { ...initial.cleanup, scope: "all" } });
+    const button = document.querySelector<HTMLButtonElement>("#cleanNow")!;
+
+    button.click();
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(button.textContent).toBe("Click again to confirm");
+    button.click();
+
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+      type: "histsieve.cleanNow",
+      expected: { scope: "all" },
+    });
+  });
+
+  it("does not use a new age until the button displays it", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions(baseSettings());
+    let finishSave: () => void = () => {};
+    saveSettings.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSave = resolve;
+        }),
+    );
+    const days = document.querySelector<HTMLInputElement>("#olderThanDays")!;
+    const button = document.querySelector<HTMLButtonElement>("#cleanNow")!;
+    days.value = "7";
+    days.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(button.textContent).toBe("Delete history older than 30 days");
+
+    button.click();
+    finishSave();
+
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(button.textContent).toBe("Cleanup settings changed. Review them and try again.");
   });
 
   it("clamps cleanup number inputs to their supported maximums", async () => {

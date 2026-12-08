@@ -13,6 +13,7 @@
   "popupCleanedOk": { "message": "已完成。" },
   "popupCleanedPartial": { "message": "部分清理完成。" },
   "popupCleanedFail": { "message": "清理失败。" },
+  "popupCleanupSettingsChanged": { "message": "清理设置已更改，请确认后重试。" },
   "popupOpenSettings": { "message": "设置" },
   "popupNever": { "message": "尚未清理" },
 
