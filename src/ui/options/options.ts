@@ -12,7 +12,11 @@ import {
 } from "@/core/settings";
 import type { CleanupScope, Keyword, Settings } from "@/core/types";
 import { loadSettings, onSettingsChanged, saveSettings } from "@/platform/chrome";
-import { attachCleanButton, type CleanButtonHandle } from "@/ui/shared/clean-button";
+import {
+  attachCleanButton,
+  type CleanButtonHandle,
+  requestCleanup,
+} from "@/ui/shared/clean-button";
 import { formatTimestamp } from "@/ui/shared/format";
 import { applyI18n, getUILocale, t } from "@/ui/shared/i18n";
 import pkg from "../../../package.json";
@@ -646,10 +650,7 @@ async function init(): Promise<void> {
   cleanBtn = attachCleanButton({
     button: $<HTMLButtonElement>("#cleanNow"),
     getSettings: () => settings,
-    runCleanup: async () => {
-      const r = await chrome.runtime.sendMessage({ type: "histsieve.cleanNow" });
-      return { ok: Boolean(r?.ok), truncated: Boolean(r?.sweepTruncated) };
-    },
+    runCleanup: requestCleanup,
   });
 
   onSettingsChanged((next) => {

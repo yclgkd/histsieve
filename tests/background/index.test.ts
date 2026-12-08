@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, setCleanupConfig } from "@/core/settings";
 import { hoursToMinutes } from "@/core/time";
-import type { Settings } from "@/core/types";
+import type { CleanupConfig, Settings } from "@/core/types";
 
 const ALARM_NAME = "histsieve-cleanup";
 
@@ -22,6 +22,7 @@ type PlatformMocks = {
   loadSettings: ReturnType<typeof vi.fn>;
   saveSettings: ReturnType<typeof vi.fn>;
   saveLastCleanAt: ReturnType<typeof vi.fn>;
+  deleteAllHistory: ReturnType<typeof vi.fn>;
   deleteHistoryRange: ReturnType<typeof vi.fn>;
   deleteHistoryUrl: ReturnType<typeof vi.fn>;
   createAlarm: ReturnType<typeof vi.fn>;
@@ -55,6 +56,7 @@ function mockPlatform(settings: Settings): PlatformMocks {
     loadSettings: vi.fn(async () => settings),
     saveSettings: vi.fn(async () => {}),
     saveLastCleanAt: vi.fn(async () => {}),
+    deleteAllHistory: vi.fn(async () => {}),
     deleteHistoryRange: vi.fn(async () => {}),
     deleteHistoryUrl: vi.fn(async () => {}),
     createAlarm: vi.fn(async () => {}),
@@ -68,7 +70,7 @@ function mockPlatform(settings: Settings): PlatformMocks {
     saveSettings: mocks.saveSettings,
     saveLastCleanAt: mocks.saveLastCleanAt,
     onSettingsChanged: mocks.onSettingsChanged,
-    deleteAllHistory: vi.fn(async () => {}),
+    deleteAllHistory: mocks.deleteAllHistory,
     deleteHistoryRange: mocks.deleteHistoryRange,
     deleteHistoryUrl: mocks.deleteHistoryUrl,
     searchHistory: vi.fn(async () => []),
@@ -101,7 +103,7 @@ describe("background entrypoint", () => {
     await import("@/background/index");
     await listeners.startup?.();
 
-    expect(platform.loadSettings).toHaveBeenCalledOnce();
+    expect(platform.loadSettings).toHaveBeenCalledTimes(2);
     expect(platform.createAlarm).toHaveBeenCalledWith(ALARM_NAME, 720);
     expect(platform.deleteHistoryRange).toHaveBeenCalledOnce();
   });
@@ -155,6 +157,26 @@ describe("background entrypoint", () => {
 
     expect(platform.createAlarm).toHaveBeenCalledOnce();
     expect(platform.deleteHistoryRange).not.toHaveBeenCalled();
+  });
+
+  it("uses the persisted scope when settings change during startup alarm sync", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const initial = setCleanupConfig(DEFAULT_SETTINGS, {
+      scope: "all",
+      onStartup: true,
+      intervalEnabled: true,
+    });
+    const platform = mockPlatform(initial);
+    platform.getAlarm.mockImplementationOnce(async () => {
+      platform.loadSettings.mockResolvedValue(setCleanupConfig(initial, { scope: "olderThan" }));
+    });
+
+    await import("@/background/index");
+    await listeners.startup?.();
+
+    expect(platform.deleteAllHistory).not.toHaveBeenCalled();
+    expect(platform.deleteHistoryRange).toHaveBeenCalledOnce();
   });
 
   it("logs and swallows scheduled cleanup failures", async () => {
@@ -345,7 +367,7 @@ describe("background entrypoint", () => {
 
     await import("@/background/index");
     const handled = listeners.message?.(
-      { type: "histsieve.cleanNow" },
+      { type: "histsieve.cleanNow", expected: { scope: "olderThan", olderThanDays: 30 } },
       {} as chrome.runtime.MessageSender,
       sendResponse,
     );
@@ -356,5 +378,199 @@ describe("background entrypoint", () => {
         expect.objectContaining({ ok: true, deletedByKeyword: 0 }),
       ),
     );
+  });
+
+  it("runs the age-limited cleanup when the worker cache still has the all-history scope", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const cached = setCleanupConfig(DEFAULT_SETTINGS, { scope: "all" });
+    const platform = mockPlatform(DEFAULT_SETTINGS);
+    platform.loadSettings.mockResolvedValueOnce(cached);
+
+    await import("@/background/index");
+    await listeners.installed?.({ reason: "update" } as chrome.runtime.InstalledDetails);
+    const sendResponse = vi.fn();
+    listeners.message?.(
+      { type: "histsieve.cleanNow", expected: { scope: "olderThan", olderThanDays: 30 } },
+      {},
+      sendResponse,
+    );
+
+    await vi.waitFor(() =>
+      expect(sendResponse).toHaveBeenCalledWith(expect.objectContaining({ ok: true })),
+    );
+    expect(platform.deleteAllHistory).not.toHaveBeenCalled();
+    expect(platform.deleteHistoryRange).toHaveBeenCalledOnce();
+    expect(platform.saveLastCleanAt).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    {
+      cached: { scope: "olderThan" },
+      saved: { scope: "all" },
+      expected: { scope: "olderThan", olderThanDays: 30 },
+    },
+    { cached: { scope: "all" }, saved: { scope: "olderThan" }, expected: { scope: "all" } },
+    {
+      cached: { scope: "olderThan", olderThanDays: 30 },
+      saved: { olderThanDays: 7 },
+      expected: { scope: "olderThan", olderThanDays: 30 },
+    },
+  ] satisfies {
+    cached: Partial<CleanupConfig>;
+    saved: Partial<CleanupConfig>;
+    expected: unknown;
+  }[])("does not clean when the displayed parameters $expected differ from storage", async ({
+    cached,
+    saved,
+    expected,
+  }) => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const platform = mockPlatform(setCleanupConfig(DEFAULT_SETTINGS, saved));
+    platform.loadSettings.mockResolvedValueOnce(setCleanupConfig(DEFAULT_SETTINGS, cached));
+
+    await import("@/background/index");
+    await listeners.installed?.({ reason: "update" } as chrome.runtime.InstalledDetails);
+    const sendResponse = vi.fn();
+    listeners.message?.({ type: "histsieve.cleanNow", expected }, {}, sendResponse);
+
+    await vi.waitFor(() =>
+      expect(sendResponse).toHaveBeenCalledWith({ ok: false, error: "cleanup_settings_changed" }),
+    );
+    expect(platform.deleteAllHistory).not.toHaveBeenCalled();
+    expect(platform.deleteHistoryRange).not.toHaveBeenCalled();
+    expect(platform.deleteHistoryUrl).not.toHaveBeenCalled();
+    expect(platform.saveLastCleanAt).not.toHaveBeenCalled();
+  });
+
+  it("uses the persisted enabled state for manual cleanup", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const platform = mockPlatform({ ...DEFAULT_SETTINGS, enabled: false });
+    platform.loadSettings.mockResolvedValueOnce(DEFAULT_SETTINGS);
+
+    await import("@/background/index");
+    await listeners.installed?.({ reason: "update" } as chrome.runtime.InstalledDetails);
+    const sendResponse = vi.fn();
+    listeners.message?.(
+      { type: "histsieve.cleanNow", expected: { scope: "olderThan", olderThanDays: 30 } },
+      {},
+      sendResponse,
+    );
+
+    await vi.waitFor(() =>
+      expect(sendResponse).toHaveBeenCalledWith({ ok: false, error: "cleanup_disabled" }),
+    );
+    expect(platform.deleteHistoryRange).not.toHaveBeenCalled();
+    expect(platform.saveLastCleanAt).not.toHaveBeenCalled();
+  });
+
+  it("does not reject a confirmed all-history cleanup when only the unused age changed", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const all = setCleanupConfig(DEFAULT_SETTINGS, { scope: "all" });
+    const platform = mockPlatform(setCleanupConfig(all, { olderThanDays: 7 }));
+    platform.loadSettings.mockResolvedValueOnce(all);
+
+    await import("@/background/index");
+    await listeners.installed?.({ reason: "update" } as chrome.runtime.InstalledDetails);
+    const sendResponse = vi.fn();
+    listeners.message?.(
+      { type: "histsieve.cleanNow", expected: { scope: "all" } },
+      {},
+      sendResponse,
+    );
+
+    await vi.waitFor(() =>
+      expect(sendResponse).toHaveBeenCalledWith(expect.objectContaining({ ok: true })),
+    );
+    expect(platform.deleteAllHistory).toHaveBeenCalledOnce();
+    expect(platform.deleteHistoryRange).not.toHaveBeenCalled();
+  });
+
+  it("rejects manual requests that disagree with storage or an in-flight automatic cleanup", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const all = setCleanupConfig(DEFAULT_SETTINGS, { scope: "all", intervalEnabled: true });
+    const platform = mockPlatform(all);
+    let finishDeleteAll: () => void = () => {};
+    platform.deleteAllHistory.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishDeleteAll = resolve;
+        }),
+    );
+
+    await import("@/background/index");
+    const scheduledCleanup = listeners.alarm?.({ name: ALARM_NAME } as chrome.alarms.Alarm);
+    await vi.waitFor(() => expect(platform.deleteAllHistory).toHaveBeenCalledOnce());
+    platform.loadSettings.mockResolvedValue(DEFAULT_SETTINGS);
+    const changedScopeResponse = vi.fn();
+    const outdatedResponse = vi.fn();
+    listeners.message?.(
+      { type: "histsieve.cleanNow", expected: { scope: "olderThan", olderThanDays: 30 } },
+      {},
+      changedScopeResponse,
+    );
+    listeners.message?.(
+      { type: "histsieve.cleanNow", expected: { scope: "all" } },
+      {},
+      outdatedResponse,
+    );
+
+    try {
+      await vi.waitFor(() => {
+        expect(changedScopeResponse).toHaveBeenCalledWith({
+          ok: false,
+          error: "cleanup_settings_changed",
+        });
+        expect(outdatedResponse).toHaveBeenCalledWith({
+          ok: false,
+          error: "cleanup_settings_changed",
+        });
+      });
+    } finally {
+      finishDeleteAll();
+      await scheduledCleanup;
+    }
+    expect(platform.deleteHistoryRange).not.toHaveBeenCalled();
+    expect(platform.saveLastCleanAt).toHaveBeenCalledOnce();
+  });
+
+  it("validates both manual requests before sharing cleanup for the same scope", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const platform = mockPlatform(DEFAULT_SETTINGS);
+    let finishDelete: () => void = () => {};
+    platform.deleteHistoryRange.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishDelete = resolve;
+        }),
+    );
+
+    await import("@/background/index");
+    const message = {
+      type: "histsieve.cleanNow",
+      expected: { scope: "olderThan", olderThanDays: 30 },
+    };
+    const firstResponse = vi.fn();
+    const secondResponse = vi.fn();
+    listeners.message?.(message, {}, firstResponse);
+    await vi.waitFor(() => expect(platform.deleteHistoryRange).toHaveBeenCalledOnce());
+    listeners.message?.(message, {}, secondResponse);
+
+    try {
+      expect(platform.loadSettings).toHaveBeenCalledTimes(2);
+    } finally {
+      finishDelete();
+    }
+    await vi.waitFor(() => {
+      expect(firstResponse).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+      expect(secondResponse).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    });
+    expect(platform.deleteHistoryRange).toHaveBeenCalledOnce();
+    expect(platform.saveLastCleanAt).toHaveBeenCalledOnce();
   });
 });

@@ -1,5 +1,5 @@
 import { normalizeKeywordValue } from "./matcher";
-import type { CleanupConfig, Keyword, Settings } from "./types";
+import type { CleanupConfig, CleanupParameters, Keyword, Settings } from "./types";
 
 // Frozen so accidental mutation of the shared default throws at runtime.
 // Cast to the mutable Settings type because every consumer copies before editing.
@@ -21,6 +21,30 @@ const MIN_DAYS = 1;
 const MAX_INTERVAL_HOURS = 720;
 const MAX_DAYS = 3650;
 export const MAX_KEYWORD_LENGTH = 200;
+
+export function getCleanupParameters(cleanup: CleanupConfig): CleanupParameters {
+  return cleanup.scope === "all"
+    ? { scope: "all" }
+    : { scope: "olderThan", olderThanDays: cleanup.olderThanDays };
+}
+
+export function isCleanupParameters(value: unknown): value is CleanupParameters {
+  if (typeof value !== "object" || value === null) return false;
+  const { scope, olderThanDays } = value as Partial<CleanupConfig>;
+  if (scope === "all") return true;
+  return (
+    scope === "olderThan" &&
+    typeof olderThanDays === "number" &&
+    Number.isInteger(olderThanDays) &&
+    olderThanDays >= MIN_DAYS &&
+    olderThanDays <= MAX_DAYS
+  );
+}
+
+export function matchesCleanupParameters(a: CleanupParameters, b: CleanupParameters): boolean {
+  if (a.scope === "all") return b.scope === "all";
+  return b.scope === "olderThan" && a.olderThanDays === b.olderThanDays;
+}
 
 function sanitizeKeywordValue(raw: string): string | null {
   const trimmed = raw.trim();

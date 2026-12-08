@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCleanupExecutor } from "@/background/cleanup-executor";
 import { DEFAULT_SETTINGS, setCleanupConfig } from "@/core/settings";
+import type { Settings } from "@/core/types";
 
 const NOW = 1_700_000_000_000;
+const EXPECTED = { scope: "olderThan", olderThanDays: 7 } as const;
 
 function makeDeps(overrides: Partial<Parameters<typeof createCleanupExecutor>[0]> = {}) {
-  let settings = setCleanupConfig(DEFAULT_SETTINGS, { scope: "olderThan", olderThanDays: 7 });
+  const settings = setCleanupConfig(DEFAULT_SETTINGS, { ...EXPECTED, intervalEnabled: true });
   return {
-    getSettings: vi.fn(async () => settings),
-    saveSettings: vi.fn(async (next: typeof settings) => {
-      settings = next;
-    }),
+    loadSettings: vi.fn(async () => settings),
+    saveSettings: vi.fn(),
     saveLastCleanAt: vi.fn(async (_ts: number) => {}),
     deleteRange: vi.fn(async (_s: number, _e: number) => {}),
     deleteAll: vi.fn(async () => {}),
@@ -34,18 +34,19 @@ describe("createCleanupExecutor", () => {
     });
     const executeCleanup = createCleanupExecutor(deps);
 
-    const first = executeCleanup();
-    const second = executeCleanup();
+    const first = executeCleanup("interval");
+    const second = executeCleanup("interval");
 
-    expect(second).toBe(first);
     await vi.waitFor(() => expect(deps.deleteRange).toHaveBeenCalledOnce());
     finishDeleteRange();
     await expect(first).resolves.toEqual({
+      ok: true,
       cleanedAt: NOW,
       deletedByKeyword: 0,
       sweepTruncated: false,
     });
     await expect(second).resolves.toEqual({
+      ok: true,
       cleanedAt: NOW,
       deletedByKeyword: 0,
       sweepTruncated: false,
@@ -58,10 +59,36 @@ describe("createCleanupExecutor", () => {
     const deps = makeDeps();
     const executeCleanup = createCleanupExecutor(deps);
 
-    await executeCleanup();
-    await executeCleanup();
+    await executeCleanup(EXPECTED);
+    await executeCleanup(EXPECTED);
 
     expect(deps.deleteRange).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares a completed cleanup when the overlapping request is still reading settings", async () => {
+    const settings = setCleanupConfig(DEFAULT_SETTINGS, EXPECTED);
+    let finishLoad: (settings: Settings) => void = () => {};
+    const deps = makeDeps({
+      loadSettings: vi
+        .fn()
+        .mockResolvedValueOnce(settings)
+        .mockImplementationOnce(
+          () =>
+            new Promise<Settings>((resolve) => {
+              finishLoad = resolve;
+            }),
+        ),
+    });
+    const executeCleanup = createCleanupExecutor(deps);
+
+    const first = executeCleanup(EXPECTED);
+    const second = executeCleanup(EXPECTED);
+    const result = await first;
+    finishLoad(settings);
+
+    await expect(second).resolves.toEqual(result);
+    expect(deps.deleteRange).toHaveBeenCalledOnce();
+    expect(deps.saveLastCleanAt).toHaveBeenCalledOnce();
   });
 
   it("saves lastCleanAt on top of the latest settings", async () => {
@@ -70,17 +97,15 @@ describe("createCleanupExecutor", () => {
       olderThanDays: 7,
     });
     const latestSettings = { ...firstSettings, enabled: false };
-    // The executor re-reads settings before writing lastCleanAt; the 2nd read
-    // returns latestSettings to simulate a change landing mid-cleanup.
     const deps = makeDeps({
-      getSettings: vi
-        .fn()
-        .mockResolvedValueOnce(firstSettings)
-        .mockResolvedValueOnce(latestSettings),
+      loadSettings: vi.fn().mockResolvedValue(firstSettings),
+    });
+    vi.mocked(deps.deleteRange).mockImplementationOnce(async () => {
+      vi.mocked(deps.loadSettings).mockResolvedValue(latestSettings);
     });
     const executeCleanup = createCleanupExecutor(deps);
 
-    await executeCleanup();
+    await executeCleanup(EXPECTED);
 
     expect(deps.saveLastCleanAt).toHaveBeenCalledWith(NOW);
     expect(deps.saveSettings).not.toHaveBeenCalled();
@@ -92,11 +117,11 @@ describe("createCleanupExecutor", () => {
       olderThanDays: 7,
     });
     const deps = makeDeps({
-      getSettings: vi.fn().mockResolvedValue(firstSettings),
+      loadSettings: vi.fn().mockResolvedValue(firstSettings),
     });
     const executeCleanup = createCleanupExecutor(deps);
 
-    await executeCleanup();
+    await executeCleanup(EXPECTED);
 
     expect(deps.saveLastCleanAt).toHaveBeenCalledWith(NOW);
     expect(deps.saveSettings).not.toHaveBeenCalled();

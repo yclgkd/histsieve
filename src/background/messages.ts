@@ -1,25 +1,28 @@
-import type { CleanupResult } from "./cleaner";
+import { isCleanupParameters } from "@/core/settings";
+import type { CleanupParameters } from "@/core/types";
+import type { CleanupExecutionResult } from "./cleanup-executor";
 
-export type CleanNowResponse =
-  | ({ ok: true } & CleanupResult)
-  | { ok: false; error: "cleanup_disabled" | "cleanup_failed" };
+export type CleanNowResponse = CleanupExecutionResult | { ok: false; error: "cleanup_failed" };
 
 export type MessageDeps = {
-  executeCleanup: () => Promise<CleanupResult>;
+  executeCleanup: (expected: CleanupParameters) => Promise<CleanupExecutionResult>;
 };
 
 export type SendResponse = (response: CleanNowResponse) => void;
 
-type CleanNowRequest = {
+export type CleanNowRequest = {
   type: "histsieve.cleanNow";
+  expected: CleanupParameters;
 };
 
-function isCleanNowRequest(value: unknown): value is CleanNowRequest {
+function isCleanNowMessage(
+  value: unknown,
+): value is { type: CleanNowRequest["type"]; expected?: unknown } {
   return (
     typeof value === "object" &&
     value !== null &&
     "type" in value &&
-    (value as { type: unknown }).type === "histsieve.cleanNow"
+    value.type === "histsieve.cleanNow"
   );
 }
 
@@ -28,17 +31,15 @@ export function handleRuntimeMessage(
   deps: MessageDeps,
   sendResponse: SendResponse,
 ): boolean {
-  if (!isCleanNowRequest(message)) return false;
+  if (!isCleanNowMessage(message)) return false;
+  if (!isCleanupParameters(message.expected)) {
+    sendResponse({ ok: false, error: "cleanup_failed" });
+    return false;
+  }
 
   void deps
-    .executeCleanup()
-    .then((result) => {
-      if (result.cleanedAt === null) {
-        sendResponse({ ok: false, error: "cleanup_disabled" });
-        return;
-      }
-      sendResponse({ ok: true, ...result });
-    })
+    .executeCleanup(message.expected)
+    .then(sendResponse)
     .catch((err) => {
       console.warn("[histsieve] cleanNow failed", err);
       sendResponse({ ok: false, error: "cleanup_failed" });

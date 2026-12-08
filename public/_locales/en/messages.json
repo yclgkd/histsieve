@@ -13,6 +13,9 @@
   "popupCleanedOk": { "message": "Done." },
   "popupCleanedPartial": { "message": "Partly cleaned." },
   "popupCleanedFail": { "message": "Cleanup failed." },
+  "popupCleanupSettingsChanged": {
+    "message": "Cleanup settings changed. Review them and try again."
+  },
   "popupOpenSettings": { "message": "Settings" },
   "popupNever": { "message": "Not yet" },
 

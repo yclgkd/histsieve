@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleRuntimeMessage } from "@/background/messages";
+import { handleRuntimeMessage, type MessageDeps } from "@/background/messages";
+
+const cleanNow = {
+  type: "histsieve.cleanNow",
+  expected: { scope: "olderThan", olderThanDays: 7 },
+};
 
 describe("handleRuntimeMessage", () => {
   it("ignores unrelated messages", () => {
@@ -7,11 +12,7 @@ describe("handleRuntimeMessage", () => {
     const handled = handleRuntimeMessage(
       { type: "other.message" },
       {
-        executeCleanup: vi.fn(async () => ({
-          cleanedAt: null,
-          deletedByKeyword: 0,
-          sweepTruncated: false,
-        })),
+        executeCleanup: vi.fn<MessageDeps["executeCleanup"]>(),
       },
       sendResponse,
     );
@@ -23,9 +24,10 @@ describe("handleRuntimeMessage", () => {
   it("responds with cleanup result for cleanNow", async () => {
     const sendResponse = vi.fn();
     const handled = handleRuntimeMessage(
-      { type: "histsieve.cleanNow" },
+      cleanNow,
       {
-        executeCleanup: vi.fn(async () => ({
+        executeCleanup: vi.fn<MessageDeps["executeCleanup"]>(async () => ({
+          ok: true,
           cleanedAt: 123,
           deletedByKeyword: 2,
           sweepTruncated: false,
@@ -48,12 +50,11 @@ describe("handleRuntimeMessage", () => {
   it("responds with ok=false when cleanup is disabled and no cleanup ran", async () => {
     const sendResponse = vi.fn();
     const handled = handleRuntimeMessage(
-      { type: "histsieve.cleanNow" },
+      cleanNow,
       {
-        executeCleanup: vi.fn(async () => ({
-          cleanedAt: null,
-          deletedByKeyword: 0,
-          sweepTruncated: false,
+        executeCleanup: vi.fn<MessageDeps["executeCleanup"]>(async () => ({
+          ok: false,
+          error: "cleanup_disabled",
         })),
       },
       sendResponse,
@@ -73,7 +74,7 @@ describe("handleRuntimeMessage", () => {
     const sendResponse = vi.fn();
 
     const handled = handleRuntimeMessage(
-      { type: "histsieve.cleanNow" },
+      cleanNow,
       {
         executeCleanup: vi.fn(async () => {
           throw new Error("boom");
@@ -90,5 +91,28 @@ describe("handleRuntimeMessage", () => {
       }),
     );
     warn.mockRestore();
+  });
+
+  it.each([
+    {},
+    { expected: null },
+    { expected: { scope: "both" } },
+    { expected: { scope: "olderThan" } },
+    { expected: { scope: "olderThan", olderThanDays: 0 } },
+    { expected: { scope: "olderThan", olderThanDays: 3651 } },
+    { expected: { scope: "olderThan", olderThanDays: 2.5 } },
+    { expected: { scope: "olderThan", olderThanDays: "7" } },
+  ])("rejects malformed manual cleanup parameters %j", (payload) => {
+    const executeCleanup = vi.fn<MessageDeps["executeCleanup"]>();
+    const sendResponse = vi.fn();
+
+    handleRuntimeMessage(
+      { type: "histsieve.cleanNow", ...payload },
+      { executeCleanup },
+      sendResponse,
+    );
+
+    expect(executeCleanup).not.toHaveBeenCalled();
+    expect(sendResponse).toHaveBeenCalledWith({ ok: false, error: "cleanup_failed" });
   });
 });
