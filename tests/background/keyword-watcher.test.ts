@@ -7,10 +7,29 @@ const settingsWith = (...keywords: string[]): Settings =>
   keywords.reduce((acc, kw) => addKeyword(acc, kw), DEFAULT_SETTINGS);
 
 describe("handleVisit", () => {
-  const deleteUrl = vi.fn(async () => {});
+  const deleteUrl = vi.fn(async (_url: string) => {});
 
   beforeEach(() => {
     deleteUrl.mockClear();
+  });
+
+  it("compiles unchanged rules once across URL and title checks and picks up new rules", async () => {
+    const first = settingsWith("youtube");
+    const readValue = vi.fn(() => "youtube");
+    Object.defineProperty(first.keywords[0]!, "value", { get: readValue });
+    let current = first;
+    const deps = { getSettings: () => current, deleteUrl };
+    await handleVisit({ url: "https://youtube.com" }, deps);
+    await handleVisit({ url: "https://example.com/page", title: "YouTube" }, deps);
+    expect(readValue).toHaveBeenCalledOnce();
+    current = settingsWith("updated");
+    await handleVisit({ url: "https://example.com/old", title: "youtube" }, deps);
+    await handleVisit({ url: "https://example.com/new", title: "Updated" }, deps);
+    expect(deleteUrl.mock.calls.map(([url]) => url)).toEqual([
+      "https://youtube.com",
+      "https://example.com/page",
+      "https://example.com/new",
+    ]);
   });
 
   it("deletes when url matches keyword", async () => {

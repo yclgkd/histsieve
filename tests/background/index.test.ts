@@ -198,6 +198,74 @@ describe("background entrypoint", () => {
     warn.mockRestore();
   });
 
+  it("reloads persisted startup settings even if a visit warmed the worker cache", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const persisted = setCleanupConfig(DEFAULT_SETTINGS, { onStartup: true });
+    const platform = mockPlatform(persisted);
+    platform.loadSettings.mockResolvedValueOnce(DEFAULT_SETTINGS);
+    await import("@/background/index");
+    listeners.visited!({ id: "warm", url: "https://example.com/warm" });
+    await vi.waitFor(() => expect(platform.loadSettings).toHaveBeenCalledOnce());
+    await listeners.startup!();
+    expect(platform.deleteHistoryRange).toHaveBeenCalledOnce();
+  });
+
+  it("uses the fresh bootstrap read if an older visit read finished in the meantime", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const persisted = setCleanupConfig(DEFAULT_SETTINGS, { onStartup: true });
+    const platform = mockPlatform(persisted);
+    let finishVisit!: (settings: Settings) => void;
+    let finishBootstrap!: (settings: Settings) => void;
+    platform.loadSettings
+      .mockImplementationOnce(
+        () =>
+          new Promise<Settings>((resolve) => {
+            finishVisit = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Settings>((resolve) => {
+            finishBootstrap = resolve;
+          }),
+      );
+    await import("@/background/index");
+    listeners.visited!({ id: "warm", url: "https://example.com/old" });
+    const startup = listeners.startup!();
+    finishVisit({ ...DEFAULT_SETTINGS, keywords: [{ id: "old", value: "old", enabled: true }] });
+    await vi.waitFor(() => expect(platform.deleteHistoryUrl).toHaveBeenCalledOnce());
+    expect(platform.loadSettings).toHaveBeenCalledTimes(2);
+    finishBootstrap(persisted);
+    await startup;
+    expect(platform.deleteHistoryRange).toHaveBeenCalledOnce();
+  });
+
+  it("uses new rules delivered during a cold bootstrap after the initial read completes", async () => {
+    const listeners: BackgroundListeners = {};
+    installChromeListeners(listeners);
+    const initial = { ...DEFAULT_SETTINGS, keywords: [{ id: "one", value: "old", enabled: true }] };
+    const platform = mockPlatform(initial);
+    let finishRead!: (settings: Settings) => void;
+    platform.loadSettings.mockImplementationOnce(
+      () =>
+        new Promise<Settings>((resolve) => {
+          finishRead = resolve;
+        }),
+    );
+    await import("@/background/index");
+    const startup = listeners.startup!();
+    const onChanged = platform.onSettingsChanged.mock.calls[0]![0];
+    onChanged({ ...initial, keywords: [{ id: "two", value: "new", enabled: true }] });
+    finishRead(initial);
+    await startup;
+    listeners.visited!({ id: "v1", url: "https://example.com/old" });
+    listeners.visited!({ id: "v2", url: "https://example.com/new" });
+    await vi.waitFor(() => expect(platform.deleteHistoryUrl).toHaveBeenCalledOnce());
+    expect(platform.deleteHistoryUrl).toHaveBeenCalledWith("https://example.com/new");
+  });
+
   it("opens options on first install after bootstrapping alarms", async () => {
     const listeners: BackgroundListeners = {};
     installChromeListeners(listeners);
