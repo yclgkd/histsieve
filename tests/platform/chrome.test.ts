@@ -5,7 +5,7 @@ type AnyMock = Mock;
 
 type ChromeMock = {
   storage: {
-    local: { get: AnyMock; set: AnyMock };
+    local: { get: AnyMock; set: AnyMock; remove: AnyMock };
     sync: { get: AnyMock; set: AnyMock };
     onChanged: { addListener: AnyMock; removeListener: AnyMock };
   };
@@ -21,7 +21,11 @@ type ChromeMock = {
 const installChromeMock = (): ChromeMock => {
   const mock: ChromeMock = {
     storage: {
-      local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) },
+      local: {
+        get: vi.fn(async () => ({})),
+        set: vi.fn(async () => {}),
+        remove: vi.fn(async () => {}),
+      },
       sync: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) },
       onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
     },
@@ -101,6 +105,25 @@ describe("platform/chrome", () => {
     await mod.saveLastCleanAt(123);
 
     expect(mock.storage.local.set).toHaveBeenCalledWith({ "histsieve.lastCleanAt.v1": 123 });
+  });
+
+  it("persists and clears sweep progress under its own local storage key", async () => {
+    const mod = await import("@/platform/chrome");
+    const key = "histsieve.sweepProgress.v1";
+    const progress = {
+      fingerprint: "rules",
+      end: 100,
+      pending: [[0, 100] as [number, number]],
+      retry: null,
+      overflow: false,
+    };
+    expect(await mod.loadSweepProgress()).toBeUndefined();
+    await mod.saveSweepProgress(progress);
+    expect(mock.storage.local.set).toHaveBeenCalledWith({ [key]: progress });
+    mock.storage.local.get.mockResolvedValueOnce({ [key]: progress });
+    expect(await mod.loadSweepProgress()).toEqual(progress);
+    await mod.saveSweepProgress(null);
+    expect(mock.storage.local.remove).toHaveBeenCalledWith(key);
   });
 
   it("onSettingsChanged fires with validated settings", async () => {

@@ -24,7 +24,8 @@ server controlled by the developer or by a third party.
 
 Settings and keyword rules are stored locally with Chrome extension storage on the
 user's device. They are used only to provide the extension's history cleanup
-features.
+features. An unfinished cleanup stores its pending time ranges and a rules fingerprint
+locally, without saving visited URLs or page titles.
 
 ## Permissions
 

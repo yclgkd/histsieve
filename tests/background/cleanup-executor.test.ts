@@ -13,6 +13,8 @@ function makeDeps(overrides: Partial<Parameters<typeof createCleanupExecutor>[0]
     saveSettings: vi.fn(),
     saveLastCleanAt: vi.fn(async (_ts: number) => {}),
     deleteRange: vi.fn(async (_s: number, _e: number) => {}),
+    loadSweepProgress: vi.fn(async () => null),
+    saveSweepProgress: vi.fn(async () => {}),
     deleteAll: vi.fn(async () => {}),
     searchHistory: vi.fn(async () => [] as chrome.history.HistoryItem[]),
     deleteUrl: vi.fn(async (_u: string) => {}),

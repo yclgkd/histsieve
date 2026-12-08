@@ -67,6 +67,8 @@ function mockPlatform(settings: Settings): PlatformMocks {
 
   vi.doMock("@/platform/chrome", () => ({
     loadSettings: mocks.loadSettings,
+    loadSweepProgress: vi.fn(async () => null),
+    saveSweepProgress: vi.fn(async () => {}),
     saveSettings: mocks.saveSettings,
     saveLastCleanAt: mocks.saveLastCleanAt,
     onSettingsChanged: mocks.onSettingsChanged,
