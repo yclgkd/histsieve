@@ -129,6 +129,15 @@
         </form>
         <p id="kwError" class="field-error" role="status" aria-live="polite"></p>
 
+        <nav id="kwPages" class="kw-pages" data-i18n-aria-label="sectionKeywords" hidden>
+          <button id="kwPrev" type="button" class="icon-btn" aria-controls="kwList" data-i18n="btnPrevPage">
+            Previous
+          </button>
+          <span id="kwRange" aria-live="polite"></span>
+          <button id="kwNext" type="button" class="icon-btn" aria-controls="kwList" data-i18n="btnNextPage">
+            Next
+          </button>
+        </nav>
         <ul id="kwList" class="kw-list" aria-live="polite"></ul>
         <p id="kwEmpty" class="empty hidden" data-i18n="kwEmpty">No keywords yet.</p>
       </section>

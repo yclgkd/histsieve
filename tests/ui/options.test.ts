@@ -83,6 +83,11 @@ function setupDom(): void {
     <button id="kwImport" type="button"></button>
     <button id="kwExport" type="button"></button>
     <input id="kwImportFile" type="file" />
+    <nav id="kwPages" hidden>
+      <button id="kwPrev" type="button"></button>
+      <span id="kwRange"></span>
+      <button id="kwNext" type="button"></button>
+    </nav>
     <ul id="kwList"></ul>
     <p id="kwEmpty" class="hidden"></p>
     <span id="appVersion"></span>
@@ -156,7 +161,131 @@ function startEditAt(index = 0): HTMLInputElement {
   return rowAt(index).querySelector<HTMLInputElement>("input[name='keyword-value']")!;
 }
 
+function makeKeywords(length: number) {
+  return Array.from({ length }, (_, i) => ({ id: String(i), value: `rule-${i}`, enabled: true }));
+}
+
 describe("options page", () => {
+  it("keeps unrelated rows and drafts during local and external updates", async () => {
+    setupChrome();
+    setupDom();
+    const initial = baseSettings();
+    const storage = await loadOptions(initial);
+    const second = rowAt(1);
+    const editor = startEditAt();
+    editor.value = "unfinished";
+    expect(rowAt(1)).toBe(second);
+    storage.emitStorageChange({ ...initial, enabled: false });
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe("unfinished");
+    expect(rowAt(1)).toBe(second);
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await vi.waitFor(() => expect(rowAt(0).textContent).toContain("unfinished"));
+    expect(rowAt(1)).toBe(second);
+    expect(rowAt(0).querySelector("button.danger")?.ariaLabel).toBe("Delete keyword: unfinished");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    rowAt(0).querySelector<HTMLButtonElement>("button.danger")!.click();
+    await vi.waitFor(() => expect(document.querySelectorAll("#kwList li")).toHaveLength(1));
+    expect(confirm).toHaveBeenCalledWith("Delete keyword unfinished?");
+    expect(rowAt(0)).toBe(second);
+  });
+
+  it("bounds the rendered page and preserves privacy, totals and navigation after deletion", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(101) });
+    const list = document.querySelector("#kwList")!;
+    const prev = document.querySelector<HTMLButtonElement>("#kwPrev")!;
+    const next = document.querySelector<HTMLButtonElement>("#kwNext")!;
+    expect(list.children).toHaveLength(50);
+    expect(document.querySelector<HTMLElement>("#kwPages")!.hidden).toBe(false);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(document.querySelector("#activeKwCount")!.textContent).toBe("101");
+    disclose(0);
+    next.click();
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("50"));
+    expect(list.textContent).not.toContain("rule-");
+    document.querySelector<HTMLButtonElement>("#kwPrivacyToggle")!.click();
+    expect(rowAt(0).textContent).toContain("rule-50");
+    next.click();
+    await vi.waitFor(() => expect(rowAt(0).textContent).toContain("rule-100"));
+    expect(next.disabled).toBe(true);
+    expect(list.children).toHaveLength(1);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    rowAt(0).querySelector<HTMLButtonElement>("button.danger")!.click();
+    await vi.waitFor(() => expect(list.children).toHaveLength(50));
+    expect(rowAt(0).dataset.keywordId).toBe("50");
+    expect(document.querySelector("#activeKwCount")!.textContent).toBe("100");
+    expect(storage.saveSettings.mock.calls.at(-1)![0].keywords).toHaveLength(100);
+    prev.click();
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("0"));
+    expect(rowAt(0).textContent).toContain("rule-0");
+    window.dispatchEvent(new Event("blur"));
+    expect(list.textContent).not.toContain("rule-");
+    storage.emitStorageChange(baseSettings());
+    expect(document.querySelector<HTMLElement>("#kwPages")!.hidden).toBe(true);
+    expect(list.children).toHaveLength(2);
+  });
+
+  it("validates the pending edit before paging and saves it only once", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(51) });
+    const next = document.querySelector<HTMLButtonElement>("#kwNext")!;
+    const editor = startEditAt();
+    editor.value = "rule-50";
+    next.click();
+    await Promise.resolve();
+    expect(editor.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(editor);
+    expect(saveSettings).not.toHaveBeenCalled();
+    editor.value = "changed";
+    next.click();
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("50"));
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(saveSettings.mock.calls[0]![0].keywords[0]!.value).toBe("changed");
+    document.querySelector<HTMLButtonElement>("#kwPrev")!.click();
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("0"));
+    expect(rowAt(0).textContent).not.toContain("changed");
+    expect(disclose().textContent).toContain("changed");
+  });
+
+  it("shows the page containing an added keyword and resets to the first page on replace", async () => {
+    setupChrome();
+    setupDom();
+    await loadOptions({ ...baseSettings(), keywords: makeKeywords(50) });
+    const range = document.querySelector("#kwRange")!;
+    document.querySelector<HTMLInputElement>("#kwInput")!.value = "new-rule";
+    document.querySelector<HTMLFormElement>("#kwForm")!.requestSubmit();
+    await vi.waitFor(() => expect(range.textContent).toBe("51–51 / 51"));
+    expect(disclose().textContent).toContain("new-rule");
+    stubImportMode("replace");
+    setImportFile(exportFile(makeKeywords(60)));
+    await vi.waitFor(() => expect(range.textContent).toBe("1–50 / 60"));
+    expect(disclose().textContent).toContain("rule-0");
+  });
+
+  it("keeps the editor available for retry when paging fails to save", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(51) });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    saveSettings.mockRejectedValueOnce(new Error("storage unavailable"));
+    const editor = startEditAt();
+    editor.value = "retry";
+    const next = document.querySelector<HTMLButtonElement>("#kwNext")!;
+    clickAfterPotentialInputBlur(next, editor);
+    await vi.waitFor(() =>
+      expect(document.querySelector("#saveStatusText")!.textContent).toBe("Save failed."),
+    );
+    expect(editor.isConnected).toBe(true);
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    next.click();
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("50"));
+    expect(saveSettings.mock.calls[1]![0].keywords[0]!.value).toBe("retry");
+  });
+
   it("keeps an active edit intact while the cleanup timestamp changes", async () => {
     setupChrome();
     setupDom();
@@ -845,6 +974,8 @@ describe("options page", () => {
     setupDom();
     const initial = { ...baseSettings(), keywords: [] };
     const { saveSettings } = await loadOptions(initial);
+    const empty = document.querySelector("#kwEmpty")!;
+    expect(empty.classList.contains("hidden")).toBe(false);
     const dialog = document.querySelector<HTMLDialogElement>("#importModeDialog")!;
     const showModal = vi.fn(() => {
       dialog.returnValue = "merge";
@@ -862,6 +993,7 @@ describe("options page", () => {
     );
 
     await vi.waitFor(() => expect(document.querySelectorAll("#kwList li")).toHaveLength(2));
+    expect(empty.classList.contains("hidden")).toBe(true);
     expect(showModal).not.toHaveBeenCalled();
     expect(prompt).not.toHaveBeenCalled();
     expect(saveSettings.mock.calls[0]![0].keywords.map((k: { value: string }) => k.value)).toEqual([

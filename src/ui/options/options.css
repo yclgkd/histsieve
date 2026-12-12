@@ -221,8 +221,28 @@ input:focus-visible {
   border-color: var(--border-strong);
 }
 
+.kw-pages:not([hidden]) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 0;
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.kw-pages button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .kw-list {
   list-style: none;
+  scroll-margin-top: 54px;
   margin: 0;
   padding: 2px 0 0;
   display: flex;
