@@ -86,6 +86,65 @@ describe("keyword sweep pagination", () => {
     expect(f.deps.saveLastCleanAt).toHaveBeenCalledOnce();
   });
 
+  it("avoids repeatedly fetching full probes for a dense burst of 50,000 visits", async () => {
+    const burst = visits(50_000).map((v, i) => ({ ...v, time: NOW - 100 - i / 40 }));
+    const f = fixture(burst);
+    const search = f.deps.searchHistory.getMockImplementation()!;
+    let rows = 0;
+    f.deps.searchHistory.mockImplementation(async (query) => {
+      const items = await search(query);
+      rows += items.length;
+      return items;
+    });
+    expect(await manual(f)).toMatchObject({ deletedByKeyword: 1, sweepTruncated: false });
+    expect(rows).toBeLessThan(55_000);
+    expect(f.removed.has("https://example.test/target-oldest")).toBe(true);
+  });
+
+  it("uses visit times only as hints when newer visits obscure the current window", async () => {
+    const f = fixture(visits(4000));
+    const search = f.deps.searchHistory.getMockImplementation()!;
+    f.deps.searchHistory.mockImplementation(async (query) => {
+      const items = await search(query);
+      return items.reverse().map((item, i) => ({
+        ...item,
+        lastVisitTime: i % 2 ? NOW + 100 : undefined,
+      }));
+    });
+    expect(await manual(f)).toMatchObject({ deletedByKeyword: 1, sweepTruncated: false });
+    expect(f.removed.has("https://example.test/target-oldest")).toBe(true);
+  });
+
+  it("refills free deletion slots without waiting for a slow URL or repeating duplicates", async () => {
+    const f = fixture([]);
+    const page = Array.from({ length: 100 }, (_, i) => ({
+      id: String(i),
+      url: `https://example.test/target-${i}`,
+    }));
+    f.deps.searchHistory.mockResolvedValueOnce([...page, ...page]);
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let active = 0;
+    let peak = 0;
+    f.deps.deleteUrl.mockImplementation(async (url) => {
+      peak = Math.max(peak, ++active);
+      if (url === page[0]!.url) await slow;
+      else await Promise.resolve();
+      active--;
+    });
+    const cleanup = manual(f);
+    try {
+      await vi.waitFor(() => expect(f.deps.deleteUrl).toHaveBeenCalledTimes(100));
+      expect(peak).toBeLessThanOrEqual(8);
+      expect(f.deps.saveLastCleanAt).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    expect(await cleanup).toMatchObject({ deletedByKeyword: 100, failedByKeyword: 0 });
+  });
+
   it("covers cutoff, split boundaries and tied visits even when URLs have newer visits", async () => {
     const middle = CUTOFF + daysToMs(1) / 2;
     const older = visits(1100).map((v) => ({ ...v, time: middle }));
@@ -123,7 +182,29 @@ describe("keyword sweep pagination", () => {
     expect(f.deps.searchHistory.mock.calls[0]![0]).toEqual(interrupted);
   });
 
-  it("bounds search probes for sparse clusters and resumes the remaining windows", async () => {
+  it("resumes a legacy stack without revisiting a completed suffix or skipping boundaries", async () => {
+    const initial = fixture(visits(50_001));
+    await manual(initial);
+    const f = fixture([
+      { time: CUTOFF, id: "target-cutoff" },
+      { time: NOW - 3000, id: "target-middle" },
+      { time: NOW - 2000, id: "target-next" },
+      { time: NOW - 1000, id: "target-done" },
+    ]);
+    f.deps.loadSweepProgress.mockResolvedValueOnce({
+      ...(initial.progress() as Record<string, unknown>),
+      pending: [
+        [CUTOFF, NOW - 3000],
+        [NOW - 3000, NOW - 2000],
+        [NOW - 2000, NOW - 1000],
+      ],
+    });
+    expect(await manual(f)).toMatchObject({ deletedByKeyword: 3, sweepTruncated: false });
+    expect(f.removed.has("https://example.test/target-done")).toBe(false);
+    expect(f.progress()).toBeNull();
+  });
+
+  it.each([true, false])("bounds sparse scans with usable visit times: %s", async (hasTimes) => {
     const history = Array.from({ length: 24 }, (_, cluster) =>
       visits(1001).map((v) => ({
         time: CUTOFF + cluster * 1_000_000,
@@ -131,6 +212,16 @@ describe("keyword sweep pagination", () => {
       })),
     ).flat();
     const f = fixture(history);
+    if (hasTimes) {
+      expect(await manual(f)).toMatchObject({ sweepTruncated: false });
+      expect(f.deps.searchHistory.mock.calls.length).toBeLessThan(512);
+      expect(f.removed.size).toBe(24);
+      return;
+    }
+    const search = f.deps.searchHistory.getMockImplementation()!;
+    f.deps.searchHistory.mockImplementation(async (query) =>
+      (await search(query)).map(({ id, url }) => ({ id, url })),
+    );
     expect(await manual(f)).toMatchObject({ sweepTruncated: true });
     expect(f.deps.searchHistory.mock.calls).toHaveLength(512);
     expect(f.deps.saveLastCleanAt).not.toHaveBeenCalled();

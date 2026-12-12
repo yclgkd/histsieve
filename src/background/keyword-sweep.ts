@@ -1,9 +1,9 @@
 import { createNeedleMatcher } from "@/core/matcher";
 
-const PAGE_SIZE = 1000;
+const PAGE_SIZE = 512;
 const MAX_ITEMS = 50_000;
 const MAX_SEARCHES = 512;
-const DELETE_CONCURRENCY = 50;
+const DELETE_CONCURRENCY = 8;
 
 type TimeWindow = [start: number, end: number];
 export type SweepProgress = {
@@ -58,7 +58,7 @@ function canResume(
   if (p.retry !== null && !isWindow(p.retry, end)) return false;
   if (typeof p.overflow !== "boolean" || (p.overflow && !p.retry)) return false;
 
-  // Bisection keeps at most one pending sibling per level, followed by the active leaf.
+  // Older checkpoints can contain one pending sibling per bisection level.
   const maxDepth = Math.ceil(Math.log2(now - cutoff)) + 1;
   if (!Array.isArray(p.pending) || !p.pending.length || p.pending.length > maxDepth) return false;
   let previousEnd: number | null = null;
@@ -69,6 +69,30 @@ function canResume(
     previousEnd = window[1];
   }
   return true;
+}
+
+// Keep the unvisited prefix and the next probe contiguous, including on resume.
+function scheduleWindow(progress: SweepProgress, cutoff: number, end: number, width: number): void {
+  const oldest = Math.max(cutoff, progress.pending[0]![0]);
+  const start = Math.max(oldest, end - width);
+  progress.pending = [];
+  if (oldest < start) progress.pending.push([oldest, start]);
+  if (start < end) progress.pending.push([start, end]);
+}
+
+function smallerWindow(items: chrome.history.HistoryItem[], start: number, end: number): number {
+  // A URL's global last visit can be outside this interval. Use times only to
+  // size the next probe, never to skip records or consume a partial result.
+  let oldest = end;
+  for (const { lastVisitTime } of items) {
+    if (lastVisitTime !== undefined && lastVisitTime >= start && lastVisitTime < oldest) {
+      oldest = lastVisitTime;
+    }
+  }
+  if (oldest === end) return Math.ceil((end - start) / 2);
+  // Exclude the boundary millisecond and shrink by at least a quarter.
+  const width = end - Math.floor(oldest) - 1;
+  return Math.max(1, Math.min(width, Math.floor(((end - start) * 3) / 4)));
 }
 
 export async function sweepKeywords(
@@ -111,8 +135,7 @@ export async function sweepKeywords(
 
     if (searches > 0 && searches % 32 === 0) await deps.saveSweepProgress(progress);
 
-    // Search limits URLs by visits in [start, end), but lastVisitTime is global to the URL.
-    // Split by query bounds so revisits and ties cannot move a cursor past unseen visits.
+    // One extra row distinguishes complete windows from truncated results.
     const indivisible = end - start === 1;
     const limit = indivisible ? remaining : Math.min(PAGE_SIZE, remaining);
     const items = await deps.searchHistory({
@@ -125,25 +148,26 @@ export async function sweepKeywords(
     const more = items.length > limit;
     if (more && remaining === 0) break;
     if (more && !indivisible) {
-      const mid = start + Math.floor((end - start) / 2);
-      progress.pending.pop();
-      progress.pending.push([start, mid], [mid, end]);
+      scheduleWindow(progress, cutoff, end, smallerWindow(items, start, end));
       continue;
     }
     // Retry this entire millisecond with a fresh budget before treating it as unenumerable.
     if (more && remaining < MAX_ITEMS) break;
 
-    const batch = items.slice(0, limit);
+    const count = Math.min(items.length, limit);
     const urls = new Set<string>();
-    for (const item of batch) {
+    for (let i = 0; i < count; i++) {
+      const item = items[i]!;
       if (item.url && matchesKeyword(item.url, item.title)) urls.add(item.url);
     }
-    const result = await deleteUrls(deps, [...urls]);
-    remaining -= batch.length;
-    deleted += result.deleted;
-    failed += result.failed;
-    progress.pending.pop();
-    if (more || result.failed > 0) {
+    remaining -= count;
+    const result = urls.size ? await deleteUrls(deps, urls) : null;
+    deleted += result?.deleted ?? 0;
+    failed += result?.failed ?? 0;
+    // Reuse a full window's width. Expand through sparse or empty intervals.
+    const growth = count === 0 ? 4 : count < PAGE_SIZE / 2 ? 2 : 1;
+    scheduleWindow(progress, cutoff, start, remaining ? (end - start) * growth : start - cutoff);
+    if (more || result?.failed) {
       // One enclosing retry window keeps storage bounded even with many delete failures.
       const retry = progress.retry;
       progress.retry = retry ? [Math.min(start, retry[0]), Math.max(end, retry[1])] : [start, end];
@@ -171,20 +195,22 @@ export async function sweepKeywords(
   return { deleted, failed, truncated: false };
 }
 
-async function deleteUrls(deps: SweepDeps, urls: ReadonlyArray<string>): Promise<DeleteResult> {
+async function deleteUrls(deps: SweepDeps, urls: ReadonlySet<string>): Promise<DeleteResult> {
   let deleted = 0;
   let failed = 0;
-  for (let i = 0; i < urls.length; i += DELETE_CONCURRENCY) {
-    const chunk = urls.slice(i, i + DELETE_CONCURRENCY);
-    const results = await Promise.allSettled(chunk.map((url) => deps.deleteUrl(url)));
-    for (const r of results) {
-      if (r.status === "fulfilled") {
-        deleted += 1;
-      } else {
-        failed += 1;
-        console.warn("[histsieve] sweep delete failed", r.reason);
+  // Workers share one iterator so a slow deletion only holds its own slot.
+  const queue = urls.values();
+  async function worker(): Promise<void> {
+    for (const url of queue) {
+      try {
+        await deps.deleteUrl(url);
+        deleted++;
+      } catch (error) {
+        failed++;
+        console.warn("[histsieve] sweep delete failed", error);
       }
     }
   }
+  await Promise.all(Array.from({ length: Math.min(DELETE_CONCURRENCY, urls.size) }, worker));
   return { deleted, failed };
 }
