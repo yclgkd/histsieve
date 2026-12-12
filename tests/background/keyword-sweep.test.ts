@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { type CleanupExecutorDeps, createCleanupExecutor } from "@/background/cleanup-executor";
+import * as matcher from "@/core/matcher";
 import {
   addKeyword,
   DEFAULT_SETTINGS,
@@ -69,6 +70,15 @@ async function manual(f: ReturnType<typeof fixture>) {
 }
 
 describe("keyword sweep pagination", () => {
+  it("reuses a single matcher across all search windows", async () => {
+    const compile = vi.spyOn(matcher, "createNeedleMatcher");
+    const f = fixture(visits(3000));
+    expect(await manual(f)).toMatchObject({ deletedByKeyword: 1, sweepTruncated: false });
+    expect(f.deps.searchHistory.mock.calls.length).toBeGreaterThan(1);
+    expect(compile).toHaveBeenCalledOnce();
+    compile.mockRestore();
+  });
+
   it.each([1000, 1001, 50_000])("finishes a complete %i-entry window", async (count) => {
     const f = fixture(visits(count));
     expect(await manual(f)).toMatchObject({ ok: true, sweepTruncated: false, deletedByKeyword: 1 });

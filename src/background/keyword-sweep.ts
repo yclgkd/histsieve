@@ -1,4 +1,4 @@
-import { matchesAnyNeedle } from "@/core/matcher";
+import { createNeedleMatcher } from "@/core/matcher";
 
 const PAGE_SIZE = 1000;
 const MAX_ITEMS = 50_000;
@@ -79,6 +79,7 @@ export async function sweepKeywords(
   now: number,
 ): Promise<DeleteResult & { truncated: boolean }> {
   const fingerprint = await rulesFingerprint(needles, days);
+  const matchesKeyword = createNeedleMatcher(needles);
   const stored = await deps.loadSweepProgress();
   const progress: SweepProgress = canResume(stored, fingerprint, cutoff, now)
     ? stored
@@ -135,7 +136,7 @@ export async function sweepKeywords(
     const batch = items.slice(0, limit);
     const urls = new Set<string>();
     for (const item of batch) {
-      if (item.url && matchesAnyNeedle(item.url, item.title, needles)) urls.add(item.url);
+      if (item.url && matchesKeyword(item.url, item.title)) urls.add(item.url);
     }
     const result = await deleteUrls(deps, [...urls]);
     remaining -= batch.length;

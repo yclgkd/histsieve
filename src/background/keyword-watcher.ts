@@ -1,4 +1,4 @@
-import { compileKeywords, matchesAnyNeedle } from "@/core/matcher";
+import { compileKeywords, createNeedleMatcher } from "@/core/matcher";
 import type { Keyword, Settings } from "@/core/types";
 
 export type VisitItem = {
@@ -12,7 +12,7 @@ export type KeywordWatcherDeps = {
 };
 
 // Validated settings and edits replace the keyword array when rules change.
-const compiledRules = new WeakMap<ReadonlyArray<Keyword>, string[]>();
+const compiledRules = new WeakMap<ReadonlyArray<Keyword>, ReturnType<typeof createNeedleMatcher>>();
 
 function isHttpUrl(url: string): boolean {
   return url.startsWith("http://") || url.startsWith("https://");
@@ -23,12 +23,12 @@ export async function handleVisit(visit: VisitItem, deps: KeywordWatcherDeps): P
 
   const settings = await deps.getSettings();
   if (!settings.enabled) return;
-  let needles = compiledRules.get(settings.keywords);
-  if (!needles) {
-    needles = compileKeywords(settings.keywords);
-    compiledRules.set(settings.keywords, needles);
+  let matchesKeyword = compiledRules.get(settings.keywords);
+  if (!matchesKeyword) {
+    matchesKeyword = createNeedleMatcher(compileKeywords(settings.keywords));
+    compiledRules.set(settings.keywords, matchesKeyword);
   }
-  if (!matchesAnyNeedle(visit.url, visit.title, needles)) return;
+  if (!matchesKeyword(visit.url, visit.title)) return;
 
   try {
     await deps.deleteUrl(visit.url);
