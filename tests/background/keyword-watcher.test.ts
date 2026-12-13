@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleVisit } from "@/background/keyword-watcher";
+import * as matcher from "@/core/matcher";
 import { addKeyword, DEFAULT_SETTINGS } from "@/core/settings";
 import type { Settings } from "@/core/types";
 
@@ -14,6 +15,7 @@ describe("handleVisit", () => {
   });
 
   it("compiles unchanged rules once across URL and title checks and picks up new rules", async () => {
+    const compile = vi.spyOn(matcher, "createNeedleMatcher");
     const first = settingsWith("youtube");
     const readValue = vi.fn(() => "youtube");
     Object.defineProperty(first.keywords[0]!, "value", { get: readValue });
@@ -22,9 +24,12 @@ describe("handleVisit", () => {
     await handleVisit({ url: "https://youtube.com" }, deps);
     await handleVisit({ url: "https://example.com/page", title: "YouTube" }, deps);
     expect(readValue).toHaveBeenCalledOnce();
+    expect(compile).toHaveBeenCalledOnce();
     current = settingsWith("updated");
     await handleVisit({ url: "https://example.com/old", title: "youtube" }, deps);
     await handleVisit({ url: "https://example.com/new", title: "Updated" }, deps);
+    expect(compile).toHaveBeenCalledTimes(2);
+    compile.mockRestore();
     expect(deleteUrl.mock.calls.map(([url]) => url)).toEqual([
       "https://youtube.com",
       "https://example.com/page",
