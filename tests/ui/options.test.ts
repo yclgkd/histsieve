@@ -151,12 +151,15 @@ function clickAfterPotentialInputBlur(control: HTMLElement, input: HTMLInputElem
 }
 
 async function clickWhileEditing(control: HTMLElement, editor: HTMLInputElement): Promise<void> {
+  const row = control.closest("li")!;
+  const index = Array.from(row.parentElement!.children).indexOf(row);
   const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
   if (control.dispatchEvent(press)) editor.blur();
   // Let blur-triggered writes settle while the mouse is still down. Chrome
   // only delivers the click if the original target survives until release.
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(control.isConnected).toBe(true);
+  expect(rowAt(index)).toBe(row);
   control.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   control.click();
 }
@@ -267,6 +270,56 @@ describe("options page", () => {
     expect(document.activeElement).toBe(editor);
     expect(editor.value).toBe("rule-1");
     expect(storage.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("switches filtered rows in one click (visible %s)", async (visible) => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    searchKeywords("rule-5");
+    if (visible) document.querySelector<HTMLButtonElement>("#kwPrivacyToggle")!.click();
+    else disclose();
+    rowAt(0).querySelector<HTMLButtonElement>(".keyword-value")!.click();
+    const editor = rowAt(0).querySelector<HTMLInputElement>(".keyword-edit")!;
+    editor.value = "renamed";
+    await clickWhileEditing(rowAt(1).querySelector<HTMLButtonElement>(".keyword-value")!, editor);
+
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("50"));
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(saveSettings.mock.calls[0]![0].keywords[5]!.value).toBe("renamed");
+    if (visible) {
+      expect(document.activeElement).toBe(rowAt(0).querySelector(".keyword-edit"));
+    } else {
+      expect(rowAt(0).textContent).toContain("rule-50");
+      expect(rowAt(1).classList.contains("masked")).toBe(true);
+    }
+  });
+
+  it("keeps rows masked if focus is lost while saving a switch to another result", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    let finishSave!: () => void;
+    storage.saveSettings.mockImplementationOnce(async (next) => {
+      await new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+      storage.emitStorageChange(next);
+    });
+
+    const search = searchKeywords("rule-1");
+    const editor = startEditAt();
+    editor.value = "renamed";
+    await clickWhileEditing(rowAt(1).querySelector<HTMLButtonElement>(".keyword-value")!, editor);
+    window.dispatchEvent(new Event("blur"));
+    finishSave();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector("#saveStatusText")!.textContent).toBe("Saved"),
+    );
+    expect(search.value).toBe("");
+    expect(rowAt(10).dataset.keywordId).toBe("10");
+    expect(document.querySelector("#kwList li:not(.masked)")).toBeNull();
   });
 
   it("disables the edited rule before removing it from the filtered list", async () => {

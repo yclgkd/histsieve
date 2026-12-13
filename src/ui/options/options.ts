@@ -389,9 +389,11 @@ function renderKeywordPrivacyToggle(): void {
 async function discloseRow(id: string): Promise<void> {
   clearKeywordError();
   if (disclosedKeywordId === id && editingKeywordId === null) return;
-  if (editingKeywordId !== null && editingKeywordId !== id) {
+  if (editingKeywordId !== null || pendingEditSave) {
+    const previous = disclosedKeywordId;
     const ok = await commitPendingEdit();
-    if (!ok) return;
+    // A blur or another selection may have superseded this click during the save.
+    if (!ok || disclosedKeywordId !== previous || document.hidden) return;
   }
   disclosedKeywordId = id;
   editingKeywordId = null;
@@ -640,11 +642,11 @@ function wireImportExport(): void {
 }
 
 function wireKeywordForm(): void {
-  // A blur can filter the renamed row out before mouseup. Keep the editor
-  // focused until the switch or delete handler can commit the edit itself.
+  // Keep the pressed control in place until its click handler can save the edit.
+  // Filtering on blur can remove the edited row and move every row below it.
   els.kwList.addEventListener("mousedown", (event) => {
     if (!keywordSearch || editingKeywordId === null || event.button !== 0) return;
-    if (event.target instanceof Element && event.target.closest(".switch, button.danger")) {
+    if (event.target instanceof Element && event.target.closest(".switch, button")) {
       event.preventDefault();
     }
   });
@@ -729,18 +731,14 @@ async function init(): Promise<void> {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void hideKeywords({ force: true });
   });
-  // Click outside the disclosed row → hide it. Use `click` (not mousedown) so
-  // the row's own click handlers run first: clicking another row's masked
-  // button hides A and reveals B in a single click, because B's handler calls
-  // discloseRow(B) before this listener sees the event. (mousedown would
-  // re-render between mousedown and click, leaving B's button detached and
-  // its click handler effectively unreachable.)
+  // Value buttons manage disclosure themselves, possibly after an async save.
+  // An outside-click handler waiting on the same save would hide the new row.
   document.addEventListener("click", async (e) => {
     if (disclosedKeywordId === null) return;
     if (!(e.target instanceof Element)) return;
     if (e.target === els.kwPrev || e.target === els.kwNext) return;
     const row = e.target.closest<HTMLLIElement>("li");
-    if (row?.dataset.keywordId === disclosedKeywordId) return;
+    if (row?.dataset.keywordId === disclosedKeywordId || e.target.closest(".keyword-value")) return;
     const ok = await commitPendingEdit();
     if (!ok) return;
     disclosedKeywordId = null;
