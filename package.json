@@ -29,6 +29,10 @@
     "*.{ts,tsx,js,jsx,mjs,cjs,json,jsonc,css}": "biome check --write --no-errors-on-unmatched"
   },
   "pnpm": {
+    "allowBuilds": {
+      "esbuild@0.25.12": false,
+      "simple-git-hooks@2.14.0": false
+    },
     "overrides": {
       "css-select@5>css-what": "8.1.0",
       "rollup@<2.80.0": "2.80.0"
