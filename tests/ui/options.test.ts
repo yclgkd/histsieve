@@ -190,6 +190,50 @@ describe("options page", () => {
     expect(rowAt(0)).toBe(second);
   });
 
+  it("does not save a stale edit when another page updates the same keyword", async () => {
+    setupChrome();
+    setupDom();
+    const initial = baseSettings();
+    const storage = await loadOptions(initial);
+    const editor = startEditAt();
+    const row = rowAt(0);
+    // Chrome blurs focused inputs during removal, unlike jsdom.
+    vi.spyOn(row, "remove").mockImplementation(() => {
+      editor.blur();
+      row.parentNode!.removeChild(row);
+    });
+
+    const updated = baseSettings();
+    updated.keywords[0]!.value = "updated.example";
+    storage.emitStorageChange(updated);
+
+    expect(storage.saveSettings).not.toHaveBeenCalled();
+    expect(rowAt(0).textContent).toContain("updated.example");
+    expect(rowAt(0).querySelector(".keyword-edit")).toBeNull();
+  });
+
+  it("keeps an invalid edit active when clicking another visible keyword", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions(baseSettings());
+    document.querySelector<HTMLButtonElement>("#kwPrivacyToggle")!.click();
+    rowAt(0).querySelector<HTMLButtonElement>(".keyword-value")!.click();
+    const editor = rowAt(0).querySelector<HTMLInputElement>(".keyword-edit")!;
+    editor.value = "github.com";
+    clickAfterPotentialInputBlur(
+      rowAt(1).querySelector<HTMLButtonElement>(".keyword-value")!,
+      editor,
+    );
+
+    expect(document.activeElement).toBe(editor);
+    expect(editor.getAttribute("aria-invalid")).toBe("true");
+    expect(saveSettings).not.toHaveBeenCalled();
+    editor.value = "corrected.example";
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await vi.waitFor(() => expect(rowAt(0).textContent).toContain("corrected.example"));
+    expect(saveSettings.mock.calls[0]![0].keywords[1]!.value).toBe("github.com");
+  });
+
   it("bounds the rendered page and preserves privacy, totals and navigation after deletion", async () => {
     setupChrome();
     setupDom();

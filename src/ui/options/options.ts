@@ -162,7 +162,11 @@ function renderKeywords(): void {
   if (els.kwRange.textContent !== range) els.kwRange.textContent = range;
   els.kwEmpty.classList.toggle("hidden", total > 0);
   if (!page.some((kw) => kw.id === disclosedKeywordId)) disclosedKeywordId = null;
-  if (!page.some((kw) => kw.id === editingKeywordId)) editingKeywordId = null;
+  if (editingKeywordId !== null) {
+    const edited = page.find((kw) => kw.id === editingKeywordId);
+    // Removing a focused input can fire blur and write back the old value.
+    if (!edited || keywordRows.get(edited.id)?.value !== edited.value) editingKeywordId = null;
+  }
   renderKeywordPrivacyToggle();
   reconcileKeywordRows(page);
 }
@@ -218,7 +222,7 @@ function makeValueButton(kw: Keyword): HTMLButtonElement {
   btn.textContent = kw.value;
   btn.title = t("hintClickToEdit");
   btn.setAttribute("aria-label", t("keywordEditLabel", [kw.value]));
-  btn.addEventListener("click", () => startEdit(kw.id));
+  btn.addEventListener("click", () => void startEdit(kw.id));
   return btn;
 }
 
@@ -359,13 +363,13 @@ async function discloseRow(id: string): Promise<void> {
   renderKeywords();
 }
 
-function startEdit(id: string): void {
-  clearKeywordError();
+async function startEdit(id: string): Promise<void> {
   if (editingKeywordId === id) return;
-  if (disclosedKeywordId !== id && !keywordsVisible) {
-    // Reveal first; recursion-free: render then promote to edit.
-    disclosedKeywordId = id;
+  if (editingKeywordId !== null || pendingEditSave) {
+    if (!(await commitPendingEdit())) return;
   }
+  if (disclosedKeywordId !== id && !keywordsVisible) return;
+  clearKeywordError();
   editingKeywordId = id;
   renderKeywords();
   const li = findRowLi(id);
