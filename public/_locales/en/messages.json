@@ -41,6 +41,8 @@
   "btnImport": { "message": "Import" },
   "btnShowKeywords": { "message": "Show keywords" },
   "btnHideKeywords": { "message": "Hide keywords" },
+  "btnPrevPage": { "message": "Previous" },
+  "btnNextPage": { "message": "Next" },
   "btnCancel": { "message": "Cancel" },
   "btnImportMerge": { "message": "Merge" },
   "btnImportReplace": { "message": "Replace" },

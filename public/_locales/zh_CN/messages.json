@@ -39,6 +39,8 @@
   "btnImport": { "message": "导入" },
   "btnShowKeywords": { "message": "显示关键词" },
   "btnHideKeywords": { "message": "隐藏关键词" },
+  "btnPrevPage": { "message": "上一页" },
+  "btnNextPage": { "message": "下一页" },
   "btnCancel": { "message": "取消" },
   "btnImportMerge": { "message": "合并" },
   "btnImportReplace": { "message": "替换" },

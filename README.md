@@ -71,6 +71,8 @@ The upload package is generated under `release/`.
 5. Use the popup or options page to run cleanup manually.
 6. Toggle scheduled cleanup and confirm settings persist after reopening Chrome.
 7. Export keywords, remove them, import the file, and confirm the list is restored.
+8. With more than 50 rules, check [page navigation](./store-assets/keyword-pagination.png).
+   Reveal a rule, switch pages, then return and confirm the rule is hidden again.
 
 ## License
 
