@@ -29,7 +29,12 @@
     "*.{ts,tsx,js,jsx,mjs,cjs,json,jsonc,css}": "biome check --write --no-errors-on-unmatched"
   },
   "pnpm": {
+    "allowBuilds": {
+      "esbuild@0.25.12": false,
+      "simple-git-hooks@2.14.0": false
+    },
     "overrides": {
+      "css-select@5>css-what": "8.1.0",
       "rollup@<2.80.0": "2.80.0"
     }
   },
@@ -41,9 +46,9 @@
     "@types/chrome": "^0.0.268",
     "@types/node": "^24.19.4",
     "@vitest/coverage-v8": "^4.1.12",
-    "jsdom": "^24.0.0",
+    "jsdom": "^29.1.1",
     "lint-staged": "^17.0.5",
-    "simple-git-hooks": "^2.13.1",
+    "simple-git-hooks": "^2.14.0",
     "typescript": "^5.4.5",
     "vite": "^6.4.6",
     "vitest": "^4.1.12"
