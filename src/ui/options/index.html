@@ -130,6 +130,31 @@
         <p id="kwError" class="field-error" role="status" aria-live="polite"></p>
 
         <nav id="kwPages" class="kw-pages" data-i18n-aria-label="sectionKeywords" hidden>
+          <label class="kw-search">
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            >
+              <circle cx="10.5" cy="10.5" r="7"></circle>
+              <path d="M16 16l5 5"></path>
+            </svg>
+            <input
+              id="kwSearch"
+              type="search"
+              autocomplete="off"
+              spellcheck="false"
+              aria-controls="kwList"
+              data-i18n-aria-label="keywordSearch"
+              data-i18n-placeholder="keywordSearch"
+              placeholder="Search all keywords"
+            />
+          </label>
           <button id="kwPrev" type="button" class="icon-btn" aria-controls="kwList" data-i18n="btnPrevPage">
             Previous
           </button>
@@ -139,7 +164,7 @@
           </button>
         </nav>
         <ul id="kwList" class="kw-list" aria-live="polite"></ul>
-        <p id="kwEmpty" class="empty hidden" data-i18n="kwEmpty">No keywords yet.</p>
+        <p id="kwEmpty" class="empty hidden" role="status"></p>
       </section>
 
       <footer class="page__footer">

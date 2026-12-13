@@ -36,6 +36,14 @@
   },
   "phKeyword": { "message": "e.g. youtube.com" },
   "keywordInputLabel": { "message": "Keyword" },
+  "keywordSearch": { "message": "Search all keywords" },
+  "kwFound": {
+    "message": "$COUNT$ found",
+    "placeholders": {
+      "COUNT": { "content": "$1", "example": "12" }
+    }
+  },
+  "kwNoMatches": { "message": "No matching keywords." },
   "btnAdd": { "message": "Add" },
   "btnExport": { "message": "Export" },
   "btnImport": { "message": "Import" },

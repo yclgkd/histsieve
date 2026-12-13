@@ -9,6 +9,7 @@ HistSieve is a Chrome extension for cleaning browser history from rules you cont
 - Delete matching history entries immediately after a visit.
 - Match active keywords against the page URL and title, case-insensitively.
 - Enable or disable individual keyword rules without deleting them.
+- Search across all keyword rules when the list exceeds 50 entries.
 - Run cleanup manually from the toolbar popup or the settings page.
 - Run scheduled cleanup by interval.
 - Run cleanup when Chrome starts.
@@ -73,6 +74,9 @@ The upload package is generated under `release/`.
 7. Export keywords, remove them, import the file, and confirm the list is restored.
 8. With more than 50 rules, check [page navigation](./store-assets/keyword-pagination.png).
    Reveal a rule, switch pages, then return and confirm the rule is hidden again.
+9. Search for a keyword on another page. Check that it stays masked until revealed.
+   Press Escape in the search field to restore the full list. With 50 or fewer rules,
+   confirm that the search field and page controls are hidden.
 
 ## License
 

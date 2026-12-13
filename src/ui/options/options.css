@@ -196,6 +196,7 @@ input:focus-visible {
 }
 
 .kw-form input[type="text"],
+.kw-search input,
 .row input[type="number"] {
   height: 40px;
   border: 1px solid var(--border);
@@ -217,8 +218,13 @@ input:focus-visible {
 }
 
 .kw-form input[type="text"]:hover,
+.kw-search input:hover,
 .row input[type="number"]:hover {
   border-color: var(--border-strong);
+}
+
+.field-error:empty:has(+ .kw-pages:not([hidden])) {
+  display: none;
 }
 
 .kw-pages:not([hidden]) {
@@ -235,6 +241,34 @@ input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.kw-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  max-width: 340px;
+  margin-right: auto;
+}
+
+.kw-search svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.kw-search input {
+  width: 100%;
+  padding: 0 10px 0 36px;
+  color-scheme: light dark;
+  background: var(--surface-muted);
+}
+
+.kw-search input::placeholder {
+  color: var(--muted-strong);
+}
+
 .kw-pages button:disabled {
   opacity: 0.5;
   cursor: default;
@@ -242,7 +276,6 @@ input:focus-visible {
 
 .kw-list {
   list-style: none;
-  scroll-margin-top: 54px;
   margin: 0;
   padding: 2px 0 0;
   display: flex;
@@ -673,6 +706,7 @@ input:focus-visible {
   }
 
   .kw-form input[type="text"],
+  .kw-search input,
   .row input[type="number"],
   .icon-btn,
   .primary,
@@ -727,5 +761,36 @@ input:focus-visible {
 
   .kw-form .primary {
     width: 100%;
+  }
+
+  .kw-pages:not([hidden]) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .kw-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .kw-search input,
+  .kw-pages button {
+    min-height: 44px;
+  }
+
+  .kw-pages button {
+    padding: 0 8px;
+  }
+
+  #kwRange {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  #kwRange:empty {
+    display: none;
   }
 }

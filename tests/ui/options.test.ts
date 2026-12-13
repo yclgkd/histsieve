@@ -28,6 +28,9 @@ const messages: Record<string, string> = {
   keywordEditInputLabel: "Keyword value",
   btnShowKeywords: "Show keywords",
   btnHideKeywords: "Hide keywords",
+  kwFound: "$1$ found",
+  kwNoMatches: "No matching keywords.",
+  kwEmpty: "No keywords yet.",
   keywordDuplicate: "Keyword already exists.",
   keywordInvalid: "Keyword must be 1-200 characters.",
   importEmpty: "No valid keywords found in file.",
@@ -84,6 +87,7 @@ function setupDom(): void {
     <button id="kwExport" type="button"></button>
     <input id="kwImportFile" type="file" />
     <nav id="kwPages" hidden>
+      <input id="kwSearch" type="search" />
       <button id="kwPrev" type="button"></button>
       <span id="kwRange"></span>
       <button id="kwNext" type="button"></button>
@@ -165,7 +169,95 @@ function makeKeywords(length: number) {
   return Array.from({ length }, (_, i) => ({ id: String(i), value: `rule-${i}`, enabled: true }));
 }
 
+function searchKeywords(value: string): HTMLInputElement {
+  const search = document.querySelector<HTMLInputElement>("#kwSearch")!;
+  search.value = value;
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  return search;
+}
+
 describe("options page", () => {
+  it("shows search only above one page and clears the filter when the list shrinks", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(50) });
+    const pages = document.querySelector<HTMLElement>("#kwPages")!;
+    expect(pages.hidden).toBe(true);
+    const keywords = makeKeywords(51);
+    keywords[50] = { id: "50", value: "Example.中文", enabled: false };
+    storage.emitStorageChange({ ...baseSettings(), keywords });
+    expect(pages.hidden).toBe(false);
+    const search = searchKeywords("  PLE.中  ");
+    expect(document.querySelector("#kwRange")!.textContent).toBe("1 found");
+    expect(rowAt(0).dataset.keywordId).toBe("50");
+    expect(rowAt(0).classList.contains("disabled")).toBe(true);
+    expect(rowAt(0).textContent).not.toContain("Example");
+    expect(document.querySelector("#activeKwCount")!.textContent).toBe("50");
+    expect(storage.saveSettings).not.toHaveBeenCalled();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    disclose().querySelector<HTMLButtonElement>("button.danger")!.click();
+    await vi.waitFor(() => expect(pages.hidden).toBe(true));
+    expect(search.value).toBe("");
+    expect(document.querySelectorAll("#kwList li")).toHaveLength(50);
+    expect(storage.saveSettings.mock.calls[0]![0].keywords).toHaveLength(50);
+  });
+
+  it("filters before pagination and resets the page on search and clear", async () => {
+    setupChrome();
+    setupDom();
+    await loadOptions({ ...baseSettings(), keywords: makeKeywords(160) });
+    const next = document.querySelector<HTMLButtonElement>("#kwNext")!;
+    const range = document.querySelector("#kwRange")!;
+    next.click();
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("50"));
+    searchKeywords("rule-1");
+    expect(range.textContent).toBe("1–50 / 71");
+    expect(rowAt(0).dataset.keywordId).toBe("1");
+    next.click();
+    await vi.waitFor(() => expect(range.textContent).toBe("51–71 / 71"));
+    expect(rowAt(20).dataset.keywordId).toBe("159");
+    searchKeywords("missing");
+    expect(document.querySelector("#kwList")!.children).toHaveLength(0);
+    expect(document.querySelector("#kwEmpty")!.textContent).toBe("No matching keywords.");
+    expect(document.querySelector<HTMLElement>("#kwPages")!.hidden).toBe(false);
+    expect(next.hidden).toBe(true);
+    searchKeywords("");
+    expect(range.textContent).toBe("1–50 / 160");
+    expect(next.hidden).toBe(false);
+    expect(rowAt(0).dataset.keywordId).toBe("0");
+  });
+
+  it("rechecks edited matches and clears private search text on blur even with masked rows", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    const search = searchKeywords("rule-59");
+    const editor = startEditAt();
+    editor.value = "renamed";
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await vi.waitFor(() => expect(document.querySelector("#kwList")!.children).toHaveLength(0));
+    expect(storage.saveSettings.mock.calls[0]![0].keywords[59]!.value).toBe("renamed");
+    searchKeywords("renamed");
+    expect(rowAt(0).textContent).not.toContain("renamed");
+    window.dispatchEvent(new Event("blur"));
+    expect(search.value).toBe("");
+    expect(document.querySelector("#kwRange")!.textContent).toBe("1–50 / 60");
+  });
+
+  it("preserves an invalid edit and the previous search when filtering would hide it", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    const search = searchKeywords("rule-55");
+    const editor = startEditAt();
+    editor.value = "rule-1";
+    searchKeywords("rule-2");
+    await vi.waitFor(() => expect(search.value).toBe("rule-55"));
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe("rule-1");
+    expect(storage.saveSettings).not.toHaveBeenCalled();
+  });
+
   it("keeps unrelated rows and drafts during local and external updates", async () => {
     setupChrome();
     setupDom();
@@ -300,13 +392,23 @@ describe("options page", () => {
     setupDom();
     await loadOptions({ ...baseSettings(), keywords: makeKeywords(50) });
     const range = document.querySelector("#kwRange")!;
-    document.querySelector<HTMLInputElement>("#kwInput")!.value = "new-rule";
-    document.querySelector<HTMLFormElement>("#kwForm")!.requestSubmit();
+    const input = document.querySelector<HTMLInputElement>("#kwInput")!;
+    const form = document.querySelector<HTMLFormElement>("#kwForm")!;
+    input.value = "rule-50";
+    form.requestSubmit();
     await vi.waitFor(() => expect(range.textContent).toBe("51–51 / 51"));
-    expect(disclose().textContent).toContain("new-rule");
+    expect(document.querySelector<HTMLElement>("#kwPages")!.hidden).toBe(false);
+    const search = searchKeywords("rule-50");
+    input.value = "new-rule";
+    form.requestSubmit();
+    await vi.waitFor(() => expect(range.textContent).toBe("51–52 / 52"));
+    expect(search.value).toBe("");
+    expect(disclose(1).textContent).toContain("new-rule");
+    searchKeywords("new-rule");
     stubImportMode("replace");
     setImportFile(exportFile(makeKeywords(60)));
     await vi.waitFor(() => expect(range.textContent).toBe("1–50 / 60"));
+    expect(search.value).toBe("");
     expect(disclose().textContent).toContain("rule-0");
   });
 
