@@ -150,6 +150,17 @@ function clickAfterPotentialInputBlur(control: HTMLElement, input: HTMLInputElem
   control.click();
 }
 
+async function clickWhileEditing(control: HTMLElement, editor: HTMLInputElement): Promise<void> {
+  const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  if (control.dispatchEvent(press)) editor.blur();
+  // Let blur-triggered writes settle while the mouse is still down. Chrome
+  // only delivers the click if the original target survives until release.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(control.isConnected).toBe(true);
+  control.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  control.click();
+}
+
 function rowAt(index: number): HTMLLIElement {
   return document.querySelectorAll<HTMLLIElement>("#kwList li")[index]!;
 }
@@ -256,6 +267,67 @@ describe("options page", () => {
     expect(document.activeElement).toBe(editor);
     expect(editor.value).toBe("rule-1");
     expect(storage.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("disables the edited rule before removing it from the filtered list", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    searchKeywords("rule-5");
+    const editor = startEditAt();
+    editor.value = "renamed";
+    await clickWhileEditing(rowAt(0).querySelector<HTMLElement>(".slider")!, editor);
+
+    await vi.waitFor(() =>
+      expect(document.querySelector("#activeKwCount")!.textContent).toBe("59"),
+    );
+    const saved = saveSettings.mock.calls.at(-1)![0].keywords;
+    expect(saved[5]).toEqual({ id: "5", value: "renamed", enabled: false });
+    expect(saved[50]!.enabled).toBe(true);
+    expect(rowAt(0).dataset.keywordId).toBe("50");
+  });
+
+  it.each([true, false])("deletes a renamed match only on confirmation (%s)", async (accept) => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(accept);
+    searchKeywords("rule-59");
+    const editor = startEditAt();
+    editor.value = "renamed";
+    await clickWhileEditing(rowAt(0).querySelector<HTMLButtonElement>("button.danger")!, editor);
+
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith("Delete keyword renamed?"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("#kwList")!.children).toHaveLength(0);
+    const saved = saveSettings.mock.calls.at(-1)![0].keywords;
+    expect(saved).toHaveLength(accept ? 59 : 60);
+    expect(saved[59]?.value).toBe(accept ? undefined : "renamed");
+  });
+
+  it("restores the switch and keeps the draft when the filtered edit fails to save", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    saveSettings.mockRejectedValueOnce(new Error("storage unavailable"));
+    searchKeywords("rule-59");
+    const editor = startEditAt();
+    editor.value = "retry";
+    const checkbox = rowAt(0).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await clickWhileEditing(rowAt(0).querySelector<HTMLElement>(".slider")!, editor);
+
+    await vi.waitFor(() => expect(checkbox.checked).toBe(true));
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe("retry");
+    await clickWhileEditing(rowAt(0).querySelector<HTMLElement>(".slider")!, editor);
+    await vi.waitFor(() => expect(document.querySelector("#kwList")!.children).toHaveLength(0));
+    expect(saveSettings.mock.calls.at(-1)![0].keywords[59]).toEqual({
+      id: "59",
+      value: "retry",
+      enabled: false,
+    });
   });
 
   it("keeps unrelated rows and drafts during local and external updates", async () => {

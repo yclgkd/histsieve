@@ -331,7 +331,12 @@ function renderKeywordRow(kw: Keyword): HTMLLIElement {
   slider.className = "slider";
   toggle.append(checkbox, slider);
   checkbox.addEventListener("change", async () => {
-    await commit(setKeywordEnabled(settings, kw.id, checkbox.checked));
+    const enabled = checkbox.checked;
+    if (keywordSearch && !(await commitPendingEdit())) {
+      renderKeywords();
+      return;
+    }
+    await commit(setKeywordEnabled(settings, kw.id, enabled));
   });
   li.appendChild(toggle);
 
@@ -346,8 +351,12 @@ function renderKeywordRow(kw: Keyword): HTMLLIElement {
   del.type = "button";
   del.appendChild(makeTrashIcon());
   del.addEventListener("click", async () => {
+    if (keywordSearch && !(await commitPendingEdit())) return;
     const current = settings.keywords.find((item) => item.id === kw.id);
-    if (!current || !window.confirm(t("keywordDeleteConfirm", [current.value]))) return;
+    if (!current || !window.confirm(t("keywordDeleteConfirm", [current.value]))) {
+      if (keywordSearch) renderKeywords();
+      return;
+    }
     if (disclosedKeywordId === kw.id) {
       disclosedKeywordId = null;
       editingKeywordId = null;
@@ -631,6 +640,14 @@ function wireImportExport(): void {
 }
 
 function wireKeywordForm(): void {
+  // A blur can filter the renamed row out before mouseup. Keep the editor
+  // focused until the switch or delete handler can commit the edit itself.
+  els.kwList.addEventListener("mousedown", (event) => {
+    if (!keywordSearch || editingKeywordId === null || event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest(".switch, button.danger")) {
+      event.preventDefault();
+    }
+  });
   els.kwSearch.addEventListener("input", () => void changeKeywordPage(0));
   els.kwPrev.addEventListener("click", () => void changeKeywordPage(keywordPage - 1));
   els.kwNext.addEventListener("click", () => void changeKeywordPage(keywordPage + 1));
