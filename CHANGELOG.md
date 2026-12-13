@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3 - 2026-12-13
+
+- Search across all keyword rules, including disabled rules, when the list exceeds 50 entries.
+- Keep matching keywords masked until revealed and clear the search when the settings page loses focus.
+- Show 50 rules per page and reuse unchanged rows to keep large lists responsive.
+- Speed up keyword matching and reduce repeated history reads during cleanup.
+
 ## 0.2.2 - 2026-12-08
 
 - Verify the confirmed cleanup scope against saved settings before deleting history.
