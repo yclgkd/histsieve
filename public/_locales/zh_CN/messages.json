@@ -34,6 +34,14 @@
   },
   "phKeyword": { "message": "例如：youtube.com" },
   "keywordInputLabel": { "message": "关键词" },
+  "keywordSearch": { "message": "搜索全部关键词" },
+  "kwFound": {
+    "message": "找到 $COUNT$ 条",
+    "placeholders": {
+      "COUNT": { "content": "$1", "example": "12" }
+    }
+  },
+  "kwNoMatches": { "message": "没有匹配的关键词。" },
   "btnAdd": { "message": "添加" },
   "btnExport": { "message": "导出" },
   "btnImport": { "message": "导入" },

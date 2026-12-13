@@ -28,6 +28,9 @@ const messages: Record<string, string> = {
   keywordEditInputLabel: "Keyword value",
   btnShowKeywords: "Show keywords",
   btnHideKeywords: "Hide keywords",
+  kwFound: "$1$ found",
+  kwNoMatches: "No matching keywords.",
+  kwEmpty: "No keywords yet.",
   keywordDuplicate: "Keyword already exists.",
   keywordInvalid: "Keyword must be 1-200 characters.",
   importEmpty: "No valid keywords found in file.",
@@ -84,6 +87,7 @@ function setupDom(): void {
     <button id="kwExport" type="button"></button>
     <input id="kwImportFile" type="file" />
     <nav id="kwPages" hidden>
+      <input id="kwSearch" type="search" />
       <button id="kwPrev" type="button"></button>
       <span id="kwRange"></span>
       <button id="kwNext" type="button"></button>
@@ -146,6 +150,20 @@ function clickAfterPotentialInputBlur(control: HTMLElement, input: HTMLInputElem
   control.click();
 }
 
+async function clickWhileEditing(control: HTMLElement, editor: HTMLInputElement): Promise<void> {
+  const row = control.closest("li")!;
+  const index = Array.from(row.parentElement!.children).indexOf(row);
+  const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  if (control.dispatchEvent(press)) editor.blur();
+  // Let blur-triggered writes settle while the mouse is still down. Chrome
+  // only delivers the click if the original target survives until release.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(control.isConnected).toBe(true);
+  expect(rowAt(index)).toBe(row);
+  control.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  control.click();
+}
+
 function rowAt(index: number): HTMLLIElement {
   return document.querySelectorAll<HTMLLIElement>("#kwList li")[index]!;
 }
@@ -165,7 +183,206 @@ function makeKeywords(length: number) {
   return Array.from({ length }, (_, i) => ({ id: String(i), value: `rule-${i}`, enabled: true }));
 }
 
+function searchKeywords(value: string): HTMLInputElement {
+  const search = document.querySelector<HTMLInputElement>("#kwSearch")!;
+  search.value = value;
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  return search;
+}
+
 describe("options page", () => {
+  it("shows search only above one page and clears the filter when the list shrinks", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(50) });
+    const pages = document.querySelector<HTMLElement>("#kwPages")!;
+    expect(pages.hidden).toBe(true);
+    const keywords = makeKeywords(51);
+    keywords[50] = { id: "50", value: "Example.中文", enabled: false };
+    storage.emitStorageChange({ ...baseSettings(), keywords });
+    expect(pages.hidden).toBe(false);
+    const search = searchKeywords("  PLE.中  ");
+    expect(document.querySelector("#kwRange")!.textContent).toBe("1 found");
+    expect(rowAt(0).dataset.keywordId).toBe("50");
+    expect(rowAt(0).classList.contains("disabled")).toBe(true);
+    expect(rowAt(0).textContent).not.toContain("Example");
+    expect(document.querySelector("#activeKwCount")!.textContent).toBe("50");
+    expect(storage.saveSettings).not.toHaveBeenCalled();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    disclose().querySelector<HTMLButtonElement>("button.danger")!.click();
+    await vi.waitFor(() => expect(pages.hidden).toBe(true));
+    expect(search.value).toBe("");
+    expect(document.querySelectorAll("#kwList li")).toHaveLength(50);
+    expect(storage.saveSettings.mock.calls[0]![0].keywords).toHaveLength(50);
+  });
+
+  it("filters before pagination and resets the page on search and clear", async () => {
+    setupChrome();
+    setupDom();
+    await loadOptions({ ...baseSettings(), keywords: makeKeywords(160) });
+    const next = document.querySelector<HTMLButtonElement>("#kwNext")!;
+    const range = document.querySelector("#kwRange")!;
+    next.click();
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("50"));
+    searchKeywords("rule-1");
+    expect(range.textContent).toBe("1–50 / 71");
+    expect(rowAt(0).dataset.keywordId).toBe("1");
+    next.click();
+    await vi.waitFor(() => expect(range.textContent).toBe("51–71 / 71"));
+    expect(rowAt(20).dataset.keywordId).toBe("159");
+    searchKeywords("missing");
+    expect(document.querySelector("#kwList")!.children).toHaveLength(0);
+    expect(document.querySelector("#kwEmpty")!.textContent).toBe("No matching keywords.");
+    expect(document.querySelector<HTMLElement>("#kwPages")!.hidden).toBe(false);
+    expect(next.hidden).toBe(true);
+    searchKeywords("");
+    expect(range.textContent).toBe("1–50 / 160");
+    expect(next.hidden).toBe(false);
+    expect(rowAt(0).dataset.keywordId).toBe("0");
+  });
+
+  it("rechecks edited matches and clears private search text on blur even with masked rows", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    const search = searchKeywords("rule-59");
+    const editor = startEditAt();
+    editor.value = "renamed";
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await vi.waitFor(() => expect(document.querySelector("#kwList")!.children).toHaveLength(0));
+    expect(storage.saveSettings.mock.calls[0]![0].keywords[59]!.value).toBe("renamed");
+    searchKeywords("renamed");
+    expect(rowAt(0).textContent).not.toContain("renamed");
+    window.dispatchEvent(new Event("blur"));
+    expect(search.value).toBe("");
+    expect(document.querySelector("#kwRange")!.textContent).toBe("1–50 / 60");
+  });
+
+  it("preserves an invalid edit and the previous search when filtering would hide it", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    const search = searchKeywords("rule-55");
+    const editor = startEditAt();
+    editor.value = "rule-1";
+    searchKeywords("rule-2");
+    await vi.waitFor(() => expect(search.value).toBe("rule-55"));
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe("rule-1");
+    expect(storage.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("switches filtered rows in one click (visible %s)", async (visible) => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    searchKeywords("rule-5");
+    if (visible) document.querySelector<HTMLButtonElement>("#kwPrivacyToggle")!.click();
+    else disclose();
+    rowAt(0).querySelector<HTMLButtonElement>(".keyword-value")!.click();
+    const editor = rowAt(0).querySelector<HTMLInputElement>(".keyword-edit")!;
+    editor.value = "renamed";
+    await clickWhileEditing(rowAt(1).querySelector<HTMLButtonElement>(".keyword-value")!, editor);
+
+    await vi.waitFor(() => expect(rowAt(0).dataset.keywordId).toBe("50"));
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(saveSettings.mock.calls[0]![0].keywords[5]!.value).toBe("renamed");
+    if (visible) {
+      expect(document.activeElement).toBe(rowAt(0).querySelector(".keyword-edit"));
+    } else {
+      expect(rowAt(0).textContent).toContain("rule-50");
+      expect(rowAt(1).classList.contains("masked")).toBe(true);
+    }
+  });
+
+  it("keeps rows masked if focus is lost while saving a switch to another result", async () => {
+    setupChrome();
+    setupDom();
+    const storage = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    let finishSave!: () => void;
+    storage.saveSettings.mockImplementationOnce(async (next) => {
+      await new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+      storage.emitStorageChange(next);
+    });
+
+    const search = searchKeywords("rule-1");
+    const editor = startEditAt();
+    editor.value = "renamed";
+    await clickWhileEditing(rowAt(1).querySelector<HTMLButtonElement>(".keyword-value")!, editor);
+    window.dispatchEvent(new Event("blur"));
+    finishSave();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector("#saveStatusText")!.textContent).toBe("Saved"),
+    );
+    expect(search.value).toBe("");
+    expect(rowAt(10).dataset.keywordId).toBe("10");
+    expect(document.querySelector("#kwList li:not(.masked)")).toBeNull();
+  });
+
+  it("disables the edited rule before removing it from the filtered list", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    searchKeywords("rule-5");
+    const editor = startEditAt();
+    editor.value = "renamed";
+    await clickWhileEditing(rowAt(0).querySelector<HTMLElement>(".slider")!, editor);
+
+    await vi.waitFor(() =>
+      expect(document.querySelector("#activeKwCount")!.textContent).toBe("59"),
+    );
+    const saved = saveSettings.mock.calls.at(-1)![0].keywords;
+    expect(saved[5]).toEqual({ id: "5", value: "renamed", enabled: false });
+    expect(saved[50]!.enabled).toBe(true);
+    expect(rowAt(0).dataset.keywordId).toBe("50");
+  });
+
+  it.each([true, false])("deletes a renamed match only on confirmation (%s)", async (accept) => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(accept);
+    searchKeywords("rule-59");
+    const editor = startEditAt();
+    editor.value = "renamed";
+    await clickWhileEditing(rowAt(0).querySelector<HTMLButtonElement>("button.danger")!, editor);
+
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith("Delete keyword renamed?"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("#kwList")!.children).toHaveLength(0);
+    const saved = saveSettings.mock.calls.at(-1)![0].keywords;
+    expect(saved).toHaveLength(accept ? 59 : 60);
+    expect(saved[59]?.value).toBe(accept ? undefined : "renamed");
+  });
+
+  it("restores the switch and keeps the draft when the filtered edit fails to save", async () => {
+    setupChrome();
+    setupDom();
+    const { saveSettings } = await loadOptions({ ...baseSettings(), keywords: makeKeywords(60) });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    saveSettings.mockRejectedValueOnce(new Error("storage unavailable"));
+    searchKeywords("rule-59");
+    const editor = startEditAt();
+    editor.value = "retry";
+    const checkbox = rowAt(0).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await clickWhileEditing(rowAt(0).querySelector<HTMLElement>(".slider")!, editor);
+
+    await vi.waitFor(() => expect(checkbox.checked).toBe(true));
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe("retry");
+    await clickWhileEditing(rowAt(0).querySelector<HTMLElement>(".slider")!, editor);
+    await vi.waitFor(() => expect(document.querySelector("#kwList")!.children).toHaveLength(0));
+    expect(saveSettings.mock.calls.at(-1)![0].keywords[59]).toEqual({
+      id: "59",
+      value: "retry",
+      enabled: false,
+    });
+  });
+
   it("keeps unrelated rows and drafts during local and external updates", async () => {
     setupChrome();
     setupDom();
@@ -300,13 +517,23 @@ describe("options page", () => {
     setupDom();
     await loadOptions({ ...baseSettings(), keywords: makeKeywords(50) });
     const range = document.querySelector("#kwRange")!;
-    document.querySelector<HTMLInputElement>("#kwInput")!.value = "new-rule";
-    document.querySelector<HTMLFormElement>("#kwForm")!.requestSubmit();
+    const input = document.querySelector<HTMLInputElement>("#kwInput")!;
+    const form = document.querySelector<HTMLFormElement>("#kwForm")!;
+    input.value = "rule-50";
+    form.requestSubmit();
     await vi.waitFor(() => expect(range.textContent).toBe("51–51 / 51"));
-    expect(disclose().textContent).toContain("new-rule");
+    expect(document.querySelector<HTMLElement>("#kwPages")!.hidden).toBe(false);
+    const search = searchKeywords("rule-50");
+    input.value = "new-rule";
+    form.requestSubmit();
+    await vi.waitFor(() => expect(range.textContent).toBe("51–52 / 52"));
+    expect(search.value).toBe("");
+    expect(disclose(1).textContent).toContain("new-rule");
+    searchKeywords("new-rule");
     stubImportMode("replace");
     setImportFile(exportFile(makeKeywords(60)));
     await vi.waitFor(() => expect(range.textContent).toBe("1–50 / 60"));
+    expect(search.value).toBe("");
     expect(disclose().textContent).toContain("rule-0");
   });
 

@@ -1,3 +1,4 @@
+import { normalizeKeywordValue } from "@/core/matcher";
 import {
   addKeyword,
   exportKeywords,
@@ -40,6 +41,7 @@ type Els = {
   kwError: HTMLElement;
   kwPrivacyToggle: HTMLButtonElement;
   kwPages: HTMLElement;
+  kwSearch: HTMLInputElement;
   kwPrev: HTMLButtonElement;
   kwNext: HTMLButtonElement;
   kwRange: HTMLElement;
@@ -61,6 +63,7 @@ let editingKeywordId: string | null = null;
 let pendingEditSave: Promise<boolean> | null = null;
 const KEYWORDS_PER_PAGE = 50;
 let keywordPage = 0;
+let keywordSearch = "";
 type KeywordRow = {
   element: HTMLLIElement;
   value: string;
@@ -116,8 +119,9 @@ function renderAll(): void {
 
 async function hideKeywords(options: { force?: boolean } = {}): Promise<void> {
   const changed = keywordsVisible || disclosedKeywordId !== null || editingKeywordId !== null;
-  if (!changed) return;
+  if (!changed && !els.kwSearch.value) return;
 
+  clearKeywordSearch();
   if (editingKeywordId !== null) {
     const ok = await commitPendingEdit({ reportInvalid: !options.force });
     if (!ok && !options.force) return;
@@ -149,17 +153,33 @@ async function commit(next: Settings, render = true): Promise<boolean> {
   }
 }
 
+function clearKeywordSearch(): void {
+  if (keywordSearch) keywordPage = 0;
+  keywordSearch = "";
+  els.kwSearch.value = "";
+}
+
 function renderKeywords(): void {
-  const total = settings.keywords.length;
+  // Keep search accessible even when filtering leaves a single page or no matches.
+  els.kwPages.hidden = settings.keywords.length <= KEYWORDS_PER_PAGE;
+  if (els.kwPages.hidden) clearKeywordSearch();
+  const query = normalizeKeywordValue(keywordSearch);
+  const keywords = query
+    ? settings.keywords.filter((kw) => kw.value.toLowerCase().includes(query))
+    : settings.keywords;
+  const total = keywords.length;
   const lastPage = Math.max(0, Math.ceil(total / KEYWORDS_PER_PAGE) - 1);
   keywordPage = Math.min(keywordPage, lastPage);
   const start = keywordPage * KEYWORDS_PER_PAGE;
-  const page = settings.keywords.slice(start, start + KEYWORDS_PER_PAGE);
-  els.kwPages.hidden = lastPage === 0;
+  const page = keywords.slice(start, start + KEYWORDS_PER_PAGE);
+  els.kwPrev.hidden = lastPage === 0;
+  els.kwNext.hidden = lastPage === 0;
   els.kwPrev.disabled = keywordPage === 0;
   els.kwNext.disabled = keywordPage === lastPage;
-  const range = total ? `${start + 1}–${start + page.length} / ${total}` : "";
+  let range = total ? `${start + 1}–${start + page.length} / ${total}` : "";
+  if (query && total && lastPage === 0) range = t("kwFound", String(total));
   if (els.kwRange.textContent !== range) els.kwRange.textContent = range;
+  if (!total) els.kwEmpty.textContent = t(query ? "kwNoMatches" : "kwEmpty");
   els.kwEmpty.classList.toggle("hidden", total > 0);
   if (!page.some((kw) => kw.id === disclosedKeywordId)) disclosedKeywordId = null;
   if (editingKeywordId !== null) {
@@ -198,12 +218,18 @@ function reconcileKeywordRows(page: ReadonlyArray<Keyword>): void {
   keywordRows = next;
 }
 
-async function changeKeywordPage(delta: number): Promise<void> {
-  if (!(await commitPendingEdit())) return;
+async function changeKeywordPage(page: number): Promise<void> {
+  if ((editingKeywordId !== null || pendingEditSave) && !(await commitPendingEdit())) {
+    els.kwSearch.value = keywordSearch;
+    return;
+  }
   disclosedKeywordId = null;
-  keywordPage = Math.max(0, keywordPage + delta);
+  keywordSearch = els.kwSearch.value;
+  keywordPage = Math.max(0, page);
   renderKeywords();
-  if (els.kwList.getBoundingClientRect().top < 0) els.kwList.scrollIntoView();
+  // The sticky toolbar can wrap or shrink as the number of matches changes.
+  const offset = els.kwList.getBoundingClientRect().top - els.kwPages.offsetHeight;
+  if (offset < 0) window.scrollBy(0, Math.floor(offset));
 }
 
 function isKeywordDisclosed(kw: Keyword): boolean {
@@ -305,7 +331,12 @@ function renderKeywordRow(kw: Keyword): HTMLLIElement {
   slider.className = "slider";
   toggle.append(checkbox, slider);
   checkbox.addEventListener("change", async () => {
-    await commit(setKeywordEnabled(settings, kw.id, checkbox.checked));
+    const enabled = checkbox.checked;
+    if (keywordSearch && !(await commitPendingEdit())) {
+      renderKeywords();
+      return;
+    }
+    await commit(setKeywordEnabled(settings, kw.id, enabled));
   });
   li.appendChild(toggle);
 
@@ -320,8 +351,12 @@ function renderKeywordRow(kw: Keyword): HTMLLIElement {
   del.type = "button";
   del.appendChild(makeTrashIcon());
   del.addEventListener("click", async () => {
+    if (keywordSearch && !(await commitPendingEdit())) return;
     const current = settings.keywords.find((item) => item.id === kw.id);
-    if (!current || !window.confirm(t("keywordDeleteConfirm", [current.value]))) return;
+    if (!current || !window.confirm(t("keywordDeleteConfirm", [current.value]))) {
+      if (keywordSearch) renderKeywords();
+      return;
+    }
     if (disclosedKeywordId === kw.id) {
       disclosedKeywordId = null;
       editingKeywordId = null;
@@ -354,9 +389,11 @@ function renderKeywordPrivacyToggle(): void {
 async function discloseRow(id: string): Promise<void> {
   clearKeywordError();
   if (disclosedKeywordId === id && editingKeywordId === null) return;
-  if (editingKeywordId !== null && editingKeywordId !== id) {
+  if (editingKeywordId !== null || pendingEditSave) {
+    const previous = disclosedKeywordId;
     const ok = await commitPendingEdit();
-    if (!ok) return;
+    // A blur or another selection may have superseded this click during the save.
+    if (!ok || disclosedKeywordId !== previous || document.hidden) return;
   }
   disclosedKeywordId = id;
   editingKeywordId = null;
@@ -444,6 +481,7 @@ async function finishEdit(save: boolean): Promise<void> {
     row.editing = false;
     row.value = kw.value;
     labelKeywordActions(row.element, kw.value);
+    if (keywordSearch) renderKeywords();
   }
 }
 
@@ -541,6 +579,7 @@ async function handleImportFile(file: File): Promise<void> {
 
   const next = replaceKeywords(settings, parsed);
   if (await commit(next, false)) {
+    clearKeywordSearch();
     keywordPage = 0;
     renderAll();
     showToast(t("importDoneReplace", [String(next.keywords.length)]));
@@ -578,6 +617,7 @@ function wireImportExport(): void {
     if (!nextVisible) {
       const ok = await commitPendingEdit();
       if (!ok) return;
+      clearKeywordSearch();
       disclosedKeywordId = null;
       editingKeywordId = null;
     }
@@ -602,8 +642,17 @@ function wireImportExport(): void {
 }
 
 function wireKeywordForm(): void {
-  els.kwPrev.addEventListener("click", () => void changeKeywordPage(-1));
-  els.kwNext.addEventListener("click", () => void changeKeywordPage(1));
+  // Keep the pressed control in place until its click handler can save the edit.
+  // Filtering on blur can remove the edited row and move every row below it.
+  els.kwList.addEventListener("mousedown", (event) => {
+    if (!keywordSearch || editingKeywordId === null || event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest(".switch, button")) {
+      event.preventDefault();
+    }
+  });
+  els.kwSearch.addEventListener("input", () => void changeKeywordPage(0));
+  els.kwPrev.addEventListener("click", () => void changeKeywordPage(keywordPage - 1));
+  els.kwNext.addEventListener("click", () => void changeKeywordPage(keywordPage + 1));
   const form = $<HTMLFormElement>("#kwForm");
   const input = els.kwInput;
   input.addEventListener("input", clearKeywordError);
@@ -624,6 +673,7 @@ function wireKeywordForm(): void {
       return;
     }
     if (await commit(next, false)) {
+      clearKeywordSearch();
       keywordPage = Math.floor((next.keywords.length - 1) / KEYWORDS_PER_PAGE);
       renderAll();
       input.value = "";
@@ -646,6 +696,7 @@ function cacheEls(): Els {
     kwError: $<HTMLElement>("#kwError"),
     kwPrivacyToggle: $<HTMLButtonElement>("#kwPrivacyToggle"),
     kwPages: $<HTMLElement>("#kwPages"),
+    kwSearch: $<HTMLInputElement>("#kwSearch"),
     kwPrev: $<HTMLButtonElement>("#kwPrev"),
     kwNext: $<HTMLButtonElement>("#kwNext"),
     kwRange: $<HTMLElement>("#kwRange"),
@@ -680,18 +731,14 @@ async function init(): Promise<void> {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void hideKeywords({ force: true });
   });
-  // Click outside the disclosed row → hide it. Use `click` (not mousedown) so
-  // the row's own click handlers run first: clicking another row's masked
-  // button hides A and reveals B in a single click, because B's handler calls
-  // discloseRow(B) before this listener sees the event. (mousedown would
-  // re-render between mousedown and click, leaving B's button detached and
-  // its click handler effectively unreachable.)
+  // Value buttons manage disclosure themselves, possibly after an async save.
+  // An outside-click handler waiting on the same save would hide the new row.
   document.addEventListener("click", async (e) => {
     if (disclosedKeywordId === null) return;
     if (!(e.target instanceof Element)) return;
     if (e.target === els.kwPrev || e.target === els.kwNext) return;
     const row = e.target.closest<HTMLLIElement>("li");
-    if (row?.dataset.keywordId === disclosedKeywordId) return;
+    if (row?.dataset.keywordId === disclosedKeywordId || e.target.closest(".keyword-value")) return;
     const ok = await commitPendingEdit();
     if (!ok) return;
     disclosedKeywordId = null;
